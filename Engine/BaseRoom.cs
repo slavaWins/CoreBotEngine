@@ -1,0 +1,228 @@
+using CoreBotEngine.Commons;
+using CoreBotEngine.Data.Models;
+using CoreBotEngine.Messengers;
+using CoreBotEngine.Payments;
+using CoreBotEngine.Rooms;
+using CoreBotEngine.Saves;
+
+namespace CoreBotEngine.Engine
+{
+    /// <summary> Глобальные action'ы — работают из любого рума </summary>
+    public static class BotActions
+    {
+        public const string Home = "core.home";
+        public const string Buy = "core.buy";
+        public const string Subscription = "core.subscription";
+        public const string Admin = "core.admin";
+    }
+
+    /// <summary>
+    /// Рум — логический блок/страница бота. Возвращает текст и кнопки.
+    /// Кнопки в стиле immediate mode:
+    ///     if (AddButton("Назад").Is) return await GoHome();
+    /// Рум создаётся на каждое сообщение через DI — в конструктор можно инжектить репозитории и сервисы.
+    /// </summary>
+    public abstract class BaseRoom
+    {
+        public BotSession Session { get; internal set; } = null!;
+
+        protected BotRequest Request => Session.Request;
+        protected BotResponse Response => Session.Response;
+        protected BotUserModel User => Session.User;
+
+        /// <summary> action нажатой кнопки ("" если текст) </summary>
+        protected string Action => Request.Action;
+
+        /// <summary> Свободный текст юзера ("" если нажата кнопка) </summary>
+        protected string Text => Request.Text;
+
+        protected int Step => User.RoomStep;
+        protected EMessenger Messenger => User.Messenger;
+        protected bool IsAdmin => Session.IsAdmin;
+        protected bool IsNewUser => Session.IsNewUser;
+        protected CancellationToken Ct => Session.CancellationToken;
+
+        #region Подписка
+
+        /// <summary> Активная подписка или null </summary>
+        protected SubscriptionModel? Subscription => Session.Subscription;
+
+        /// <summary> Оплачен ли любой платный тариф </summary>
+        protected bool IsPaid => Session.Subscription != null;
+
+        /// <summary> Ключ текущего тарифа, "free" если не оплачено </summary>
+        protected string TariffKey => Session.Subscription?.TariffKey ?? TariffCatalog.FreeKey;
+
+        protected string TariffTitle => Session.Tariffs.Title(TariffKey);
+
+        /// <summary> HasTariff("pro", "vip") — у юзера один из этих тарифов </summary>
+        protected bool HasTariff(params string[] keys) =>
+            keys.Any(k => string.Equals(k, TariffKey, StringComparison.OrdinalIgnoreCase));
+
+        protected async Task ReloadSubscriptionAsync()
+        {
+            Session.Subscription = await Session.Engine.Subscriptions.GetActiveAsync(User.Id, Ct);
+        }
+
+        /// <summary>
+        /// Экран "доступно по подписке" с кнопками "Оформить" и "На главную".
+        ///     if (!IsPaid) return await Paywall();
+        /// </summary>
+        protected async Task<BotResponse> Paywall(string? text = null)
+        {
+            await TrackAsync(BotEvents.PaywallShown);
+
+            Response.Reset();
+            Response.Text = (text ?? "🔒 Этот раздел доступен по подписке.") + "\n\nВаш тариф: " + TariffTitle;
+            AddButton("💎 Оформить подписку", BotActions.Buy);
+            AddButton("🏠 На главную", BotActions.Home);
+            return Response;
+        }
+
+        #endregion
+
+        /// <summary> Событие для воронки в админке. Пишется один раз на юзера </summary>
+        protected Task TrackAsync(string eventKey) => Session.Engine.Events.TrackOnceAsync(User.Id, eventKey);
+
+        public abstract Task<BotResponse> HandleAsync();
+
+        /// <summary> Вызывается движком перед HandleAsync (BaseRoom&lt;TSave&gt; грузит тут сейв) </summary>
+        internal virtual Task InitAsync() => Task.CompletedTask;
+
+        /// <summary> В рум только что перешли (SetRoom/SetStep/GoHome), а не пришло сообщение изнутри него </summary>
+        protected bool JustEntered => Request.RedirectsCount > 0;
+
+        #region Сейв игрока
+
+        /// <summary>
+        /// Сейв текущего юзера. Меняй поля как хочешь — движок сохранит после ответа рума.
+        /// Удобнее наследовать рум от BaseRoom&lt;PlayerSaveContract&gt; и писать Save.Coins += 10.
+        /// </summary>
+        protected Task<TSave> GetSaveAsync<TSave>() where TSave : BasePlayerSaveContract, new()
+            => Session.Engine.Saves.GetAsync<TSave>(User.Id);
+
+        /// <summary> Сохранить сейв прямо сейчас (обычно не нужно — движок сохраняет сам) </summary>
+        protected Task FlushSaveAsync() => Session.Engine.Saves.FlushAsync();
+
+        #endregion
+
+        #region Ответ
+
+        protected BotButtonRef AddButton(string text, string? action = null) => Response.AddButton(text, action);
+
+        protected void AddLine() => Response.AddLine();
+
+        protected void SetText(string text) => Response.Text = text;
+
+        protected void AddText(string text) => Response.AddText(text);
+
+        /// <summary> Картинка: путь от папки Assets бота ("Images/demo1.jpg"), абсолютный путь или ссылка </summary>
+        protected void AddImage(string path) => Response.AddImage(path);
+
+        /// <summary> Голосовое: путь от папки Assets бота ("Voices/voice_1.ogg"). Формат — .ogg (Opus) </summary>
+        protected void AddVoice(string path) => Response.AddVoice(path);
+
+        /// <summary> Общие кнопки меню движка: подписка, админка (для админов). Нажатия обрабатывает движок </summary>
+        /// <summary>
+        /// Отправить сообщение сразу, не дожидаясь ответа рума (например "⏳ Думаю..." перед долгим запросом к AI).
+        /// Клавиатуру не трогает.
+        /// </summary>
+        protected async Task SendNowAsync(string text)
+        {
+            try
+            {
+                await Session.Client.SendAsync(User.ChatId, new BotOutgoingMessage { Text = text }, Ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Warning("[Room] SendNow failed: {Err}", ex.Message);
+            }
+        }
+
+        protected void AddCoreMenuButtons()
+        {
+            AddLine();
+            AddButton("💳 Подписка", BotActions.Subscription);
+            if (IsAdmin) AddButton("🛠 Админка", BotActions.Admin);
+        }
+
+        #endregion
+
+        #region Навигация
+
+        protected Task<BotResponse> SetRoom<TRoom>(int step = 0, object? data = null, string? notice = null) where TRoom : BaseRoom
+            => SetRoom(typeof(TRoom).Name, step, data, notice);
+
+        protected Task<BotResponse> SetRoom<TRoom>(Enum step, object? data = null, string? notice = null) where TRoom : BaseRoom
+            => SetRoom(typeof(TRoom).Name, Convert.ToInt32(step), data, notice);
+
+        protected Task<BotResponse> SetRoom(Type roomType, int step = 0, object? data = null, string? notice = null)
+            => SetRoom(roomType.Name, step, data, notice);
+
+        /// <summary> Перейти в рум. data — контекст для нового рума (GetData&lt;T&gt;() там) </summary>
+        protected Task<BotResponse> SetRoom(string roomName, int step = 0, object? data = null, string? notice = null)
+            => Session.Engine.RedirectAsync(Session, roomName, step, data == null ? null : RoomData.Serialize(data), keepData: false, notice);
+
+        /// <summary> Перейти на шаг текущего рума. Контекст рума сохраняется </summary>
+        protected Task<BotResponse> SetStep(int step, string? notice = null)
+            => Session.Engine.RedirectAsync(Session, User.Room, step, null, keepData: true, notice);
+
+        /// <summary> Перерисовать текущий шаг (например, с уведомлением сверху) </summary>
+        protected Task<BotResponse> Refresh(string? notice = null) => SetStep(Step, notice);
+
+        /// <summary> На главную (HomeRoom бота) </summary>
+        protected Task<BotResponse> GoHome(string? notice = null)
+            => Session.Engine.RedirectAsync(Session, Session.Engine.HomeRoomName, 0, null, keepData: false, notice);
+
+        #endregion
+
+        #region Контекст рума
+
+        protected T GetData<T>() where T : class, new() => RoomData.Deserialize<T>(User.RoomDataJson) ?? new T();
+
+        protected void SetData(object data) => User.RoomDataJson = RoomData.Serialize(data);
+
+        #endregion
+
+        protected static string FormatDate(DateTime utc) => BotTime.FormatDate(utc);
+        protected static string FormatDateTime(DateTime utc) => BotTime.Format(utc);
+    }
+
+    /// <summary> Рум с шагами-енамом: StepIs(HomeSteps.main), SetStep(HomeSteps.shop) </summary>
+    public abstract class BaseRoomEnum<TStep> : BaseRoom
+        where TStep : struct, Enum
+    {
+        protected TStep CurrentStep => (TStep)Enum.ToObject(typeof(TStep), Step);
+
+        protected bool StepIs(TStep step) => Convert.ToInt32(step) == Step;
+
+        protected Task<BotResponse> SetStep(TStep step, string? notice = null) => SetStep(Convert.ToInt32(step), notice);
+    }
+
+    /// <summary>
+    /// Рум с сейвом игрока: Save загружен до HandleAsync и сохранится после.
+    ///   public class ShopRoom : BaseRoom&lt;PlayerSaveContract&gt; { ... Save.Coins -= 100; ... }
+    /// </summary>
+    public abstract class BaseRoom<TSave> : BaseRoom
+        where TSave : BasePlayerSaveContract, new()
+    {
+        protected TSave Save { get; private set; } = null!;
+
+        internal override async Task InitAsync()
+        {
+            Save = await GetSaveAsync<TSave>();
+        }
+    }
+
+    /// <summary> Рум с шагами-енамом и сейвом игрока </summary>
+    public abstract class BaseRoomEnum<TStep, TSave> : BaseRoom<TSave>
+        where TStep : struct, Enum
+        where TSave : BasePlayerSaveContract, new()
+    {
+        protected TStep CurrentStep => (TStep)Enum.ToObject(typeof(TStep), Step);
+
+        protected bool StepIs(TStep step) => Convert.ToInt32(step) == Step;
+
+        protected Task<BotResponse> SetStep(TStep step, string? notice = null) => SetStep(Convert.ToInt32(step), notice);
+    }
+}

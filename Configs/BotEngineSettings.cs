@@ -1,0 +1,65 @@
+using CoreBotEngine.Ai;
+using CoreBotEngine.Messengers;
+using CoreBotEngine.Messengers.Telegram;
+using CoreBotEngine.Messengers.Vk;
+using CoreBotEngine.Payments;
+
+namespace CoreBotEngine.Configs
+{
+    /// <summary>
+    /// Секция "Bot" в appsettings. Всё перекрывается из .env через docker compose:
+    /// Bot__Telegram__Token, Bot__Vk__Token, Bot__Admins__Telegram__0 и т.д.
+    /// </summary>
+    public class BotEngineSettings
+    {
+        public TelegramSettings Telegram { get; set; } = new();
+
+        public VkSettings Vk { get; set; } = new();
+
+        public BotAdminsSettings Admins { get; set; } = new();
+
+        /// <summary> Платные тарифы бота. Бесплатный тариф ("free") есть всегда и сюда не пишется </summary>
+        public List<TariffConfig> Tariffs { get; set; } = new();
+
+        public PaymentsSettings Payments { get; set; } = new();
+
+        /// <summary> LLM через proxyapi.ru </summary>
+        public AiSettings Ai { get; set; } = new();
+
+        /// <summary> Куда класть собранные картинки (ImageComposer). Пусто — {папка приложения}/Cache/Composed </summary>
+        public string ImageCacheDir { get; set; } = "";
+
+        /// <summary>
+        /// Что бот пишет, когда его добавили в групповой чат (и на /start в чате).
+        /// {link} — ссылка на личку с ботом. Env: Bot__GroupGreeting ("\n" — перенос строки). Пусто — молчит.
+        /// </summary>
+        public string GroupGreeting { get; set; } = "";
+
+        /// <summary> Часовой пояс для статистики и дат в сообщениях (Новосибирск = 7) </summary>
+        public int UtcOffsetHours { get; set; } = 7;
+
+        /// <summary> Защита от зацикливания SetRoom/SetStep </summary>
+        public int MaxRedirects { get; set; } = 10;
+    }
+
+    public class BotAdminsSettings
+    {
+        /// <summary> id пользователей ТГ (from.id) </summary>
+        public List<string> Telegram { get; set; } = new();
+
+        /// <summary> id пользователей ВК (from_id) </summary>
+        public List<string> Vk { get; set; } = new();
+
+        public bool IsAdmin(EMessenger messenger, string externalUserId)
+        {
+            var list = messenger == EMessenger.Telegram ? Telegram : Vk;
+            return list.Any(x => x.Trim() == externalUserId);
+        }
+    }
+
+    public class PaymentsSettings
+    {
+        /// <summary> Тестовая платёжка (TestPaymentRoom). Выключить, когда подключишь реальные </summary>
+        public bool TestEnabled { get; set; } = true;
+    }
+}

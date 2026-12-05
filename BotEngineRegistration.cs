@@ -1,0 +1,143 @@
+using CoreBotEngine.Admin;
+using CoreBotEngine.Ai;
+using CoreBotEngine.Images;
+using CoreBotEngine.Commons;
+using CoreBotEngine.Configs;
+using CoreBotEngine.Data;
+using CoreBotEngine.Data.Repositories;
+using CoreBotEngine.Engine;
+using CoreBotEngine.Messengers;
+using CoreBotEngine.Messengers.Telegram;
+using CoreBotEngine.Messengers.Vk;
+using CoreBotEngine.Payments;
+using CoreBotEngine.Saves;
+using CoreBotEngine.Support;
+using Serilog.Events;
+
+namespace CoreBotEngine
+{
+    public static class BotEngineRegistration
+    {
+        /// <summary>
+        /// Подключить движок к боту. Вызывать в ProgramBuilder.AddServices():
+        ///   builder.Services.AddBotEngine&lt;ApplicationContext&gt;(builder.Configuration, o => o.HomeRoom = typeof(HomeRoom));
+        /// </summary>
+        public static IServiceCollection AddBotEngine<TContext>(this IServiceCollection services, IConfiguration configuration, Action<BotEngineOptions> configure)
+            where TContext : BotEngineContextBase
+        {
+            ConfigureConsoleLogger(configuration);
+
+            var settings = configuration.GetSection("Bot").Get<BotEngineSettings>() ?? new BotEngineSettings();
+            BotTime.UtcOffsetHours = settings.UtcOffsetHours;
+
+            var options = new BotEngineOptions();
+            configure(options);
+
+            if (options.HomeRoom == null || !typeof(BaseRoom).IsAssignableFrom(options.HomeRoom))
+            {
+                throw new InvalidOperationException("BotEngineOptions.HomeRoom must be set to a BaseRoom type");
+            }
+
+            if (!options.RoomAssemblies.Contains(options.HomeRoom.Assembly))
+            {
+                options.RoomAssemblies.Insert(0, options.HomeRoom.Assembly);
+            }
+
+            services.AddSingleton(settings);
+            services.AddSingleton(settings.Telegram);
+            services.AddSingleton(settings.Vk);
+            services.AddSingleton(options);
+            services.AddSingleton<RoomRegistry>();
+            services.AddSingleton<TariffCatalog>();
+
+            // БД: репозитории движка работают через базовый контекст
+            services.AddSingleton<IDbContextFactory<BotEngineContextBase>>(sp =>
+                new BotEngineContextFactoryAdapter<TContext>(sp.GetRequiredService<IDbContextFactory<TContext>>()));
+
+            services.AddScoped<BotUserRepository>();
+            services.AddScoped<SubscriptionRepository>();
+            services.AddScoped<PaymentRepository>();
+            services.AddScoped<BotMessageLogRepository>();
+            services.AddScoped<BotSettingsRepository>();
+            services.AddScoped<BotEventRepository>();
+            services.AddScoped<PlayerSaveRepository>();
+            services.AddScoped<PlayerSaveService>();
+
+            // Транспорты: Telegram.Bot и VkNet
+            services.AddHttpClient(); // загрузка файлов в ВК
+            services.AddSingleton<TelegramClient>();
+            services.AddSingleton<VkClient>();
+            services.AddSingleton<IMessengerClient>(sp => sp.GetRequiredService<TelegramClient>());
+            services.AddSingleton<IMessengerClient>(sp => sp.GetRequiredService<VkClient>());
+            services.AddSingleton<MessengerHub>();
+
+            // Движок
+            services.AddSingleton<BotUpdateDispatcher>();
+            services.AddSingleton<BotNotifier>();
+            services.AddScoped<BotEngine>();
+            services.AddScoped<BotSender>();
+            services.AddScoped<GroupChatHandler>();
+            services.AddScoped<SupportService>();
+
+            // Подписки и оплаты
+            services.AddScoped<SubscriptionService>();
+            services.AddScoped<PaymentService>();
+            services.AddPaymentProvider<TestPaymentProvider>();
+
+            services.AddScoped<AdminStatsService>();
+
+            // AI (proxyapi.ru) и склейка картинок
+            services.AddSingleton(settings.Ai);
+            services.AddHttpClient(AiModelService.HttpName, c => c.Timeout = TimeSpan.FromSeconds(settings.Ai.TimeoutSeconds));
+            services.AddSingleton<AiModelService>();
+            services.AddSingleton<ImageComposer>();
+
+            // Фоновые
+            services.AddHostedService<TelegramPollingService>();
+            services.AddHostedService<VkLongPollService>();
+            services.AddHostedService<SubscriptionExpireWorker>();
+            services.AddHostedService<BotSeedService>();
+
+            Log.Information("[BotEngine] home room: {Home}, tariffs: {Tariffs}, admins TG: {TgAdmins}, VK: {VkAdmins}, AI: {Ai}",
+                options.HomeRoom.Name,
+                string.Join(", ", settings.Tariffs.Select(x => x.Key)),
+                settings.Admins.Telegram.Count, settings.Admins.Vk.Count,
+                string.IsNullOrWhiteSpace(settings.Ai.ApiKey) ? "off" : settings.Ai.Model);
+
+            return services;
+        }
+
+        /// <summary> Подключить платёжную систему </summary>
+        public static IServiceCollection AddPaymentProvider<TProvider>(this IServiceCollection services)
+            where TProvider : class, IPaymentProvider
+        {
+            services.AddScoped<IPaymentProvider, TProvider>();
+            return services;
+        }
+
+        /// <summary> Подключить сид (выполнится один раз) </summary>
+        public static IServiceCollection AddBotSeed<TSeed>(this IServiceCollection services)
+            where TSeed : class, IBotSeed
+        {
+            services.AddScoped<IBotSeed, TSeed>();
+            return services;
+        }
+
+        /// <summary>
+        /// ELK выключен (KIBANA_ENABLED=false) — тогда Winscore логгер не настраивает и Log.* уходит в никуда.
+        /// Пишем в консоль, чтобы было видно в docker logs.
+        /// </summary>
+        private static void ConfigureConsoleLogger(IConfiguration configuration)
+        {
+            if (configuration.GetValue<bool>("KIBANA_ENABLED")) return;
+
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Information()
+                .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
+                .MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Warning)
+                .MinimumLevel.Override("VkNet", LogEventLevel.Warning)
+                .WriteTo.Console()
+                .CreateLogger();
+        }
+    }
+}

@@ -1,0 +1,256 @@
+using CoreBotEngine.Configs;
+using CoreBotEngine.Data.Models;
+using CoreBotEngine.Data.Repositories;
+using CoreBotEngine.Messengers;
+using CoreBotEngine.Payments;
+using CoreBotEngine.Rooms;
+using CoreBotEngine.Saves;
+
+namespace CoreBotEngine.Engine
+{
+    /// <summary>
+    /// Обработка одного входящего сообщения (аналог BotController.Message):
+    /// юзер -> action -> глобальные команды -> текущий рум -> ответ -> сохранить -> отправить
+    /// </summary>
+    public class BotEngine(
+        IServiceProvider serviceProvider,
+        BotEngineSettings settings,
+        BotEngineOptions options,
+        RoomRegistry rooms,
+        TariffCatalog tariffs,
+        BotUserRepository users,
+        BotMessageLogRepository logs,
+        BotEventRepository events,
+        PlayerSaveService saves,
+        BotNotifier notifier,
+        SubscriptionService subscriptions,
+        MessengerHub hub,
+        BotSender sender)
+    {
+        public string HomeRoomName => options.HomeRoom!.Name;
+
+        internal SubscriptionService Subscriptions => subscriptions;
+
+        internal BotEventRepository Events => events;
+
+        internal PlayerSaveService Saves => saves;
+
+        public async Task ProcessAsync(BotIncomingMessage msg, CancellationToken ct)
+        {
+            var client = hub.Get(msg.Messenger);
+
+            var (user, isNew) = await users.FindOrCreateAsync(msg, client, HomeRoomName, ct);
+            if (user.IsBlocked) return;
+
+            var request = new BotRequest
+            {
+                Message = msg,
+                RawText = msg.Text,
+            };
+            ResolveAction(user, msg, request);
+
+            await logs.LogAsync(user, EMessageDirection.In, msg.Text, request.Action);
+
+            var session = new BotSession
+            {
+                User = user,
+                Request = request,
+                Client = client,
+                Tariffs = tariffs,
+                IsAdmin = settings.Admins.IsAdmin(msg.Messenger, msg.UserId),
+                IsNewUser = isNew,
+                CancellationToken = ct,
+                Engine = this,
+            };
+            session.Response = new BotResponse(request);
+            session.Subscription = await subscriptions.GetActiveAsync(user.Id, ct);
+
+            ApplyGlobalActions(session);
+
+            if (session.IsAdmin && request.Action == "/reply")
+            {
+                await HandleAdminReplyAsync(session);
+            }
+
+            BotResponse response;
+            try
+            {
+                response = await RunRoomAsync(session);
+
+                // сейвы, которые рум трогал — сохраняем только при успешном ответе
+                await saves.FlushAsync();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Error(ex, "[BotEngine] room error. User #{UserId} {Room}:{Step}", user.Id, user.Room, user.RoomStep);
+
+                SetRoomState(user, HomeRoomName, 0, null);
+                session.Notices.Clear();
+                response = new BotResponse().Alert(
+                    "❌ Кажется бот сломался :(\nМы вернули вас на главную.",
+                    "🏠 На главную", BotActions.Home);
+            }
+
+            FinalizeResponse(session, response);
+
+            user.LastKeyboardJson = response.BuildKeyboardMapJson();
+            user.LastActivityAt = DateTime.UtcNow;
+            await users.UpdateAsync(user);
+
+            await sender.SendAsync(user, response, ct);
+        }
+
+        /// <summary>
+        /// ВК присылает action в payload. ТГ (reply клавиатура) присылает текст кнопки —
+        /// ищем его в последней отправленной клавиатуре юзера.
+        /// </summary>
+        private static void ResolveAction(BotUserModel user, BotIncomingMessage msg, BotRequest request)
+        {
+            var text = (msg.Text ?? "").Trim();
+
+            if (!string.IsNullOrEmpty(msg.Command))
+            {
+                request.Action = msg.Command!;
+                return;
+            }
+
+            if (text.StartsWith('/'))
+            {
+                // "/start@MyBot payload" -> "/start"
+                request.Action = text.Split(' ', '@')[0].ToLowerInvariant();
+                request.Text = text;
+                return;
+            }
+
+            var map = BotResponse.ParseKeyboardMap(user.LastKeyboardJson);
+            if (text.Length > 0 && map.TryGetValue(text, out var action))
+            {
+                request.Action = action;
+                return;
+            }
+
+            request.Text = text;
+        }
+
+        private void ApplyGlobalActions(BotSession s)
+        {
+            var action = s.Request.Action;
+            string? room = null;
+
+            switch (action)
+            {
+                case "/start":
+                case "/menu":
+                case BotActions.Home:
+                    room = HomeRoomName;
+                    break;
+
+                case "/subscription":
+                case BotActions.Subscription:
+                    room = nameof(SubscriptionRoom);
+                    break;
+
+                case BotActions.Buy:
+                    room = nameof(TariffsRoom);
+                    break;
+
+                case "/admin":
+                case BotActions.Admin:
+                    if (s.IsAdmin) room = nameof(AdminRoom);
+                    break;
+            }
+
+            if (room != null)
+            {
+                SetRoomState(s.User, room, 0, null);
+                s.Request.Action = "";
+                s.Request.Text = "";
+            }
+
+            if (!rooms.Exists(s.User.Room))
+            {
+                SetRoomState(s.User, HomeRoomName, 0, null);
+            }
+        }
+
+        internal async Task<BotResponse> RunRoomAsync(BotSession session)
+        {
+            var type = rooms.Get(session.User.Room) ?? options.HomeRoom!;
+
+            var room = (BaseRoom)ActivatorUtilities.CreateInstance(serviceProvider, type);
+            room.Session = session;
+
+            await room.InitAsync();
+            return await room.HandleAsync();
+        }
+
+        internal async Task<BotResponse> RedirectAsync(BotSession s, string roomName, int step, string? dataJson, bool keepData, string? notice)
+        {
+            s.Request.RedirectsCount++;
+            if (s.Request.RedirectsCount > settings.MaxRedirects)
+            {
+                throw new InvalidOperationException($"Too many redirects. Last: {roomName}:{step}");
+            }
+
+            var sameRoom = s.User.Room == roomName;
+
+            s.User.Room = roomName;
+            s.User.RoomStep = step;
+
+            if (dataJson != null) s.User.RoomDataJson = dataJson;
+            else if (!keepData || !sameRoom) s.User.RoomDataJson = null;
+
+            if (!string.IsNullOrWhiteSpace(notice)) s.Notices.Add(notice);
+
+            // после перехода рум рисуется "с чистого листа"
+            s.Request.Action = "";
+            s.Request.Text = "";
+            s.Response = new BotResponse(s.Request);
+
+            return await RunRoomAsync(s);
+        }
+
+        /// <summary>
+        /// Ответ админа в поддержку: /reply 15 текст ответа
+        /// Юзер получит сообщение, у админа текущий рум перерисуется с уведомлением.
+        /// </summary>
+        private async Task HandleAdminReplyAsync(BotSession s)
+        {
+            var parts = s.Request.Text.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+
+            if (parts.Length < 3 || !long.TryParse(parts[1].TrimStart('#'), out var userId))
+            {
+                s.Notices.Add("Формат ответа: /reply <id юзера> <текст>");
+            }
+            else
+            {
+                var ok = await notifier.SendTextAsync(userId, "💬 Ответ поддержки:\n\n" + parts[2], s.CancellationToken);
+                s.Notices.Add(ok ? $"✅ Ответ отправлен юзеру #{userId}" : $"❌ Не удалось отправить юзеру #{userId}");
+            }
+
+            s.Request.Action = "";
+            s.Request.Text = "";
+        }
+
+        private static void SetRoomState(BotUserModel user, string room, int step, string? dataJson)
+        {
+            user.Room = room;
+            user.RoomStep = step;
+            user.RoomDataJson = dataJson;
+        }
+
+        private static void FinalizeResponse(BotSession s, BotResponse response)
+        {
+            if (s.Notices.Count > 0)
+            {
+                var notices = string.Join("\n\n", s.Notices);
+                response.Text = string.IsNullOrWhiteSpace(response.Text) ? notices : notices + "\n\n" + response.Text;
+            }
+
+            if (string.IsNullOrWhiteSpace(response.Text)) response.Text = "…";
+
+            // без кнопок юзер застрянет — всегда даём выход
+            if (response.ButtonsCount == 0) response.AddButton("🏠 На главную", BotActions.Home);
+        }
+    }
+}
