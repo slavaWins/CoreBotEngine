@@ -79,5 +79,17 @@ namespace CoreBotEngine.Engine
             // Keyboard = null -> клавиатуру у юзера не трогаем
             return await sender.SendAsync(user, new BotOutgoingMessage { Text = text }, ct);
         }
+
+        /// <summary>
+        /// Перевести юзера в рум и отправить его экран с клавиатурой (notice — сверху текста).
+        /// roomName = null — главная. onlyIf — только если юзер сейчас в нужном состоянии. Вернёт false, если не отправлено.
+        /// </summary>
+        public async Task<bool> PushRoomAsync(long botUserId, string? roomName, int step, string? notice,
+            Func<BotUserModel, bool>? onlyIf = null, CancellationToken ct = default)
+        {
+            using var scope = scopeFactory.CreateScope();
+            var engine = scope.ServiceProvider.GetRequiredService<BotEngine>();
+            return await engine.PushRoomAsync(botUserId, roomName, step, notice, onlyIf, ct);
+        }
     }
 }

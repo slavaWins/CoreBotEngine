@@ -47,6 +47,11 @@ namespace CoreBotEngine.Payments
 
         /// <summary> id платежа у провайдера </summary>
         public string? ProviderPaymentId { get; set; }
+
+        /// <summary> Не получилось создать платёж (провайдер упал). Платёж помечен Failed. Текст для юзера </summary>
+        public string? Error { get; set; }
+
+        public bool IsSuccess => string.IsNullOrEmpty(Error);
     }
 
     /// <summary> Контекст для рума оплаты </summary>

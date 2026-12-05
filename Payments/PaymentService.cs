@@ -3,6 +3,7 @@ using CoreBotEngine.Data.Models;
 using CoreBotEngine.Data.Repositories;
 using CoreBotEngine.Engine;
 using CoreBotEngine.Messengers;
+using CoreBotEngine.Rooms;
 
 namespace CoreBotEngine.Payments
 {
@@ -13,6 +14,9 @@ namespace CoreBotEngine.Payments
         TariffCatalog tariffs,
         BotNotifier notifier)
     {
+        /// <summary> Подтверждение платежа — строго по одному (кнопка "Проверить" и воркер могут прийти одновременно) </summary>
+        private static readonly SemaphoreSlim ConfirmLock = new(1, 1);
+
         /// <summary> Доступные способы оплаты для мессенджера юзера </summary>
         public IEnumerable<IPaymentProvider> ProvidersFor(EMessenger messenger)
             => providers.Where(p => p.IsEnabled && p.IsSupported(messenger));
@@ -41,7 +45,25 @@ namespace CoreBotEngine.Payments
 
             await payments.CreateAsync(payment);
 
-            var result = await provider.CreatePaymentAsync(payment, user, tariff, ct);
+            PaymentStartResult result;
+            try
+            {
+                result = await provider.CreatePaymentAsync(payment, user, tariff, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Error(ex, "[Payments] #{Id} create failed at {Provider}", payment.Id, provider.Key);
+
+                payment.Status = EPaymentStatus.Failed;
+                await payments.UpdateAsync(payment);
+
+                return new PaymentStartResult
+                {
+                    PaymentId = payment.Id,
+                    Error = "😔 Не получилось создать платёж. Попробуйте чуть позже или выберите другой способ оплаты.",
+                };
+            }
+
             result.PaymentId = payment.Id;
 
             if (!string.IsNullOrEmpty(result.ProviderPaymentId))
@@ -62,11 +84,29 @@ namespace CoreBotEngine.Payments
         /// </summary>
         public async Task<SubscriptionModel?> ConfirmAsync(long paymentId, string? providerPaymentId = null, bool notifyUser = true, CancellationToken ct = default)
         {
+            await ConfirmLock.WaitAsync(ct);
+            try
+            {
+                return await ConfirmCoreAsync(paymentId, providerPaymentId, notifyUser, ct);
+            }
+            finally
+            {
+                ConfirmLock.Release();
+            }
+        }
+
+        private async Task<SubscriptionModel?> ConfirmCoreAsync(long paymentId, string? providerPaymentId, bool notifyUser, CancellationToken ct)
+        {
             var payment = await GetAsync(paymentId, ct);
             if (payment == null) return null;
 
-            if (payment.Status == EPaymentStatus.Succeeded)
+            // Статус из БД мимо трекинга EF: платёж мог подтвердить другой scope (воркер / второе нажатие)
+            var actualStatus = await payments.GetDbSet().AsNoTracking()
+                .Where(x => x.Id == paymentId).Select(x => x.Status).FirstAsync(ct);
+
+            if (actualStatus == EPaymentStatus.Succeeded)
             {
+                payment.Status = EPaymentStatus.Succeeded;
                 return await subscriptions.GetActiveAsync(payment.BotUserId, ct);
             }
 
@@ -82,13 +122,17 @@ namespace CoreBotEngine.Payments
 
             if (notifyUser)
             {
-                await notifier.SendTextAsync(payment.BotUserId,
-                    $"✅ Оплата получена!\nТариф «{tariffs.Title(payment.TariffKey)}» активен до {BotTime.FormatDate(sub.PaidUntil)}", ct);
+                var text = $"✅ Оплата получена!\nТариф «{tariffs.Title(payment.TariffKey)}» активен до {BotTime.FormatDate(sub.PaidUntil)}";
+
+                // Юзер ещё на экране оплаты — уводим на главную, чтобы сменилась клавиатура ("Проверить"/"Отменить" больше не нужны)
+                var pushed = await notifier.PushRoomAsync(payment.BotUserId, null, 0, text, u => IsWaitingForPayment(u, payment.Id), ct);
+                if (!pushed) await notifier.SendTextAsync(payment.BotUserId, text, ct);
             }
 
             return sub;
         }
 
+        /// <summary> Кнопка "Проверить оплату": спросить провайдера и, если оплачено, выдать подписку </summary>
         public async Task<EPaymentStatus> CheckAsync(long paymentId, CancellationToken ct = default)
         {
             var payment = await GetAsync(paymentId, ct);
@@ -113,8 +157,126 @@ namespace CoreBotEngine.Payments
             return status;
         }
 
-        public Task CancelPaymentAsync(long paymentId, CancellationToken ct = default)
-            => SetFinalStatusAsync(paymentId, EPaymentStatus.Canceled, ct);
+        /// <summary>
+        /// Юзер отменил оплату. У провайдеров с опросом платёж отменяется и у них (старая ссылка перестаёт работать),
+        /// после этого платёж больше не проверяется.
+        /// Вернёт Succeeded, если юзер успел оплатить — тогда подписка уже выдана.
+        /// </summary>
+        public async Task<EPaymentStatus> CancelPaymentAsync(long paymentId, CancellationToken ct = default)
+        {
+            var payment = await GetAsync(paymentId, ct);
+            if (payment == null) return EPaymentStatus.Failed;
+            if (payment.Status != EPaymentStatus.Pending) return payment.Status;
+
+            if (GetProvider(payment.ProviderKey) is IPollingPaymentProvider polling)
+            {
+                EPaymentStatus atProvider;
+                try
+                {
+                    atProvider = await polling.CancelAtProviderAsync(payment, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log.Warning("[Payments] #{Id} cancel at {Provider} failed: {Err}", payment.Id, payment.ProviderKey, ex.Message);
+                    atProvider = EPaymentStatus.Pending;
+                }
+
+                if (atProvider == EPaymentStatus.Succeeded)
+                {
+                    await ConfirmAsync(payment.Id, null, notifyUser: false, ct);
+                    return EPaymentStatus.Succeeded;
+                }
+
+                if (atProvider == EPaymentStatus.Pending)
+                {
+                    // Банк не ответил — оставляем Pending: воркер досмотрит платёж до конца жизни ссылки,
+                    // чтобы не потерять деньги, если юзер всё-таки оплатит
+                    Log.Warning("[Payments] #{Id} not canceled at {Provider}, keep polling until link expires", payment.Id, payment.ProviderKey);
+                    return EPaymentStatus.Canceled;
+                }
+            }
+
+            await SetFinalStatusAsync(paymentId, EPaymentStatus.Canceled, ct);
+            Log.Information("[Payments] #{Id} canceled by user", payment.Id);
+            return EPaymentStatus.Canceled;
+        }
+
+        /// <summary> Юзер сейчас на экране ожидания именно этого платежа </summary>
+        private static bool IsWaitingForPayment(BotUserModel user, long paymentId)
+        {
+            if (user.Room == nameof(TariffsRoom) && user.RoomStep == (int)TariffsSteps.waiting)
+                return RoomData.Deserialize<TariffsRoomData>(user.RoomDataJson)?.PaymentId == paymentId;
+
+            if (user.Room == nameof(TestPaymentRoom))
+                return RoomData.Deserialize<PaymentRoomData>(user.RoomDataJson)?.PaymentId == paymentId;
+
+            return false;
+        }
+
+        #region Опрос статуса (PaymentPollingWorker)
+
+        /// <summary> Сколько ещё ждать финального статуса от банка после истечения ссылки, прежде чем закрыть платёж самим </summary>
+        private static readonly TimeSpan ExpireGrace = TimeSpan.FromMinutes(10);
+
+        /// <summary>
+        /// Платежи для опроса: только Pending, созданные не раньше чем "жизнь ссылки + запас".
+        /// Отменённые юзером, оплаченные и истёкшие не проверяются — банк лишний раз не дёргаем.
+        /// </summary>
+        public async Task<List<PaymentModel>> GetPaymentsToPollAsync(IPollingPaymentProvider provider, int limit, CancellationToken ct = default)
+        {
+            var from = DateTime.UtcNow - provider.PaymentLifetime - ExpireGrace - TimeSpan.FromMinutes(5);
+
+            return await payments.GetDbSet().AsNoTracking()
+                .Where(x => x.ProviderKey == provider.Key && x.ProviderPaymentId != null)
+                .Where(x => x.Status == EPaymentStatus.Pending && x.CreatedAt >= from)
+                .OrderByDescending(x => x.Id)
+                .Take(limit)
+                .ToListAsync(ct);
+        }
+
+        /// <summary> Спросить провайдера про один платёж. Оплачено — выдать подписку и написать юзеру </summary>
+        public async Task<EPaymentStatus> PollAsync(PaymentModel snapshot, IPollingPaymentProvider provider, CancellationToken ct = default)
+        {
+            var status = await provider.CheckPaymentAsync(snapshot, ct);
+
+            if (status == EPaymentStatus.Succeeded)
+            {
+                await ConfirmAsync(snapshot.Id, null, notifyUser: true, ct);
+                return status;
+            }
+
+            var expired = snapshot.CreatedAt < DateTime.UtcNow - provider.PaymentLifetime;
+
+            if (status is EPaymentStatus.Canceled or EPaymentStatus.Failed)
+            {
+                await SetFinalStatusAsync(snapshot.Id, status, ct);
+                Log.Information("[Payments] #{Id} {Status} at {Provider}", snapshot.Id, status, provider.Key);
+            }
+            else if (snapshot.CreatedAt < DateTime.UtcNow - provider.PaymentLifetime - ExpireGrace)
+            {
+                // ссылка истекла, а банк так и не дал финальный статус — закрываем сами
+                status = EPaymentStatus.Canceled;
+                expired = true;
+                await SetFinalStatusAsync(snapshot.Id, status, ct);
+                Log.Information("[Payments] #{Id} expired (no final status from {Provider})", snapshot.Id, provider.Key);
+            }
+            else
+            {
+                return status; // ещё ждём
+            }
+
+            // Юзер всё ещё на экране оплаты — возвращаем к тарифам с новой клавиатурой
+            var notice = expired || status == EPaymentStatus.Canceled
+                ? "⌛ Время на оплату вышло. Можно оформить заново."
+                : "❌ Оплата не прошла. Попробуйте ещё раз.";
+
+            await notifier.PushRoomAsync(snapshot.BotUserId, nameof(TariffsRoom), (int)TariffsSteps.list, notice,
+                u => IsWaitingForPayment(u, snapshot.Id), ct);
+
+            return status;
+        }
+
+        #endregion
 
         public Task FailPaymentAsync(long paymentId, CancellationToken ct = default)
             => SetFinalStatusAsync(paymentId, EPaymentStatus.Failed, ct);

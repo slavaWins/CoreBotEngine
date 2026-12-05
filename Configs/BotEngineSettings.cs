@@ -3,6 +3,7 @@ using CoreBotEngine.Messengers;
 using CoreBotEngine.Messengers.Telegram;
 using CoreBotEngine.Messengers.Vk;
 using CoreBotEngine.Payments;
+using CoreBotEngine.Payments.Tinkoff;
 
 namespace CoreBotEngine.Configs
 {
@@ -89,5 +90,8 @@ namespace CoreBotEngine.Configs
     {
         /// <summary> Тестовая платёжка (TestPaymentRoom). Выключить, когда подключишь реальные </summary>
         public bool TestEnabled { get; set; } = true;
+
+        /// <summary> Эквайринг Т-Банка (demo / prod) </summary>
+        public TinkoffSettings Tinkoff { get; set; } = new();
     }
 }

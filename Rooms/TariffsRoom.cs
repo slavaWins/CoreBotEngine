@@ -1,3 +1,4 @@
+using CoreBotEngine.Commons;
 using CoreBotEngine.Data.Models;
 using CoreBotEngine.Engine;
 using CoreBotEngine.Payments;
@@ -17,6 +18,9 @@ namespace CoreBotEngine.Rooms
         public string? TariffKey { get; set; }
         public long PaymentId { get; set; }
         public string? PaymentUrl { get; set; }
+
+        /// <summary> До какого времени (UTC) действует ссылка. null — без ограничения </summary>
+        public DateTime? ExpiresAt { get; set; }
     }
 
     /// <summary> Выбор тарифа -> выбор платёжки -> оплата </summary>
@@ -71,6 +75,7 @@ namespace CoreBotEngine.Rooms
                 if (AddButton(provider.Title, "pay:" + provider.Key).Is)
                 {
                     var start = await payments.StartAsync(User, tariff, provider, Ct);
+                    if (!start.IsSuccess) return await Refresh(start.Error);
 
                     if (!string.IsNullOrEmpty(start.RedirectRoom))
                     {
@@ -79,6 +84,7 @@ namespace CoreBotEngine.Rooms
 
                     data.PaymentId = start.PaymentId;
                     data.PaymentUrl = start.Url;
+                    data.ExpiresAt = provider is IPollingPaymentProvider polling ? DateTime.UtcNow + polling.PaymentLifetime : null;
                     SetData(data);
                     return await SetStep(TariffsSteps.waiting);
                 }
@@ -95,7 +101,12 @@ namespace CoreBotEngine.Rooms
             var data = GetData<TariffsRoomData>();
             if (data.PaymentId == 0) return await SetStep(TariffsSteps.list);
 
-            SetText($"💳 Оплата\n\nПерейдите по ссылке для оплаты:\n{data.PaymentUrl}\n\nПосле оплаты нажмите «Проверить оплату».");
+            var expires = data.ExpiresAt != null
+                ? $"\n\n⏳ Ссылка действует до {BotTime.ToLocal(data.ExpiresAt.Value):HH:mm}"
+                : "";
+
+            SetText($"💳 Оплата\n\nПерейдите по ссылке для оплаты:\n{data.PaymentUrl}{expires}\n\n"
+                + "Бот сам увидит оплату и напишет сюда в течение минуты. Можно и не ждать — нажмите «Проверить оплату».");
 
             if (AddButton("🔄 Проверить оплату", "check").Is)
             {
@@ -108,6 +119,11 @@ namespace CoreBotEngine.Rooms
                     return await GoHome($"✅ Оплата прошла! Тариф «{TariffTitle}» активен до {until}");
                 }
 
+                if (status == EPaymentStatus.Canceled && data.ExpiresAt != null && data.ExpiresAt < DateTime.UtcNow)
+                {
+                    return await SetStep(TariffsSteps.list, "⌛ Время на оплату вышло. Можно оформить заново.");
+                }
+
                 if (status is EPaymentStatus.Canceled or EPaymentStatus.Failed)
                 {
                     return await SetStep(TariffsSteps.list, "❌ Оплата не прошла");
@@ -118,8 +134,17 @@ namespace CoreBotEngine.Rooms
 
             if (AddButton("❌ Отменить", "cancel").Is)
             {
-                await payments.CancelPaymentAsync(data.PaymentId, Ct);
-                return await SetStep(TariffsSteps.list);
+                var status = await payments.CancelPaymentAsync(data.PaymentId, Ct);
+
+                // Успел оплатить до нажатия "Отменить" — деньги не возвращаем, подписка уже выдана
+                if (status == EPaymentStatus.Succeeded)
+                {
+                    await ReloadSubscriptionAsync();
+                    var until = Subscription != null ? FormatDate(Subscription.PaidUntil) : "";
+                    return await GoHome($"✅ Оплата уже прошла! Тариф «{TariffTitle}» активен до {until}");
+                }
+
+                return await SetStep(TariffsSteps.list, "Оплата отменена.");
             }
 
             return Response;

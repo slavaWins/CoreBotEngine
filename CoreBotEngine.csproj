@@ -23,6 +23,14 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <!-- Сертификаты Минцифры для API Т-Банка -> {папка бота}/Certs/Tinkoff -->
+  <ItemGroup>
+    <None Update="Certs\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Winsollogy.Winscore" Version="3.0.6" />
     <PackageReference Include="Telegram.Bot" Version="22.10.5.1" />

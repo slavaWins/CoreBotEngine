@@ -10,6 +10,7 @@ using CoreBotEngine.Messengers;
 using CoreBotEngine.Messengers.Telegram;
 using CoreBotEngine.Messengers.Vk;
 using CoreBotEngine.Payments;
+using CoreBotEngine.Payments.Tinkoff;
 using CoreBotEngine.Profile;
 using CoreBotEngine.Saves;
 using CoreBotEngine.Support;
@@ -87,6 +88,20 @@ namespace CoreBotEngine
             services.AddScoped<PaymentService>();
             services.AddPaymentProvider<TestPaymentProvider>();
 
+            // Т-Банк: свой HttpClient с доверием к сертификатам Минцифры, статус — опросом (PaymentPollingWorker)
+            services.AddSingleton(settings.Payments.Tinkoff);
+            services.AddSingleton<TinkoffCertificates>();
+            services.AddSingleton<TinkoffClient>();
+            services.AddHttpClient(TinkoffClient.HttpName, c => c.Timeout = TimeSpan.FromSeconds(30))
+                .ConfigurePrimaryHttpMessageHandler(sp =>
+                {
+                    var certs = sp.GetRequiredService<TinkoffCertificates>();
+                    var handler = new SocketsHttpHandler();
+                    handler.SslOptions.RemoteCertificateValidationCallback = certs.Validate;
+                    return handler;
+                });
+            services.AddPaymentProvider<TinkoffPaymentProvider>();
+
             services.AddScoped<AdminStatsService>();
 
             // AI (proxyapi.ru) и склейка картинок
@@ -101,7 +116,12 @@ namespace CoreBotEngine
             services.AddHostedService<TelegramPollingService>();
             services.AddHostedService<VkLongPollService>();
             services.AddHostedService<SubscriptionExpireWorker>();
+            services.AddHostedService<PaymentPollingWorker>();
             services.AddHostedService<BotSeedService>();
+
+            Log.Information("[BotEngine] payments: test {Test}, tinkoff {Tinkoff}",
+                settings.Payments.TestEnabled ? "on" : "off",
+                settings.Payments.Tinkoff.IsConfigured ? settings.Payments.Tinkoff.Mode : settings.Payments.Tinkoff.Enabled ? "НЕ НАСТРОЕН (нет ключей)" : "off");
 
             Log.Information("[BotEngine] home room: {Home}, tariffs: {Tariffs}, admins TG: {TgAdmins}, VK: {VkAdmins}, AI: {Ai}",
                 options.HomeRoom.Name,

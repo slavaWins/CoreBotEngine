@@ -101,6 +101,58 @@ namespace CoreBotEngine.Engine
         }
 
         /// <summary>
+        /// Показать юзеру рум без входящего сообщения — например, оплата подтвердилась в фоне.
+        /// Отправляется полноценный ответ рума, так что клавиатура у юзера тоже обновится.
+        /// onlyIf — показать, только если юзер сейчас в нужном состоянии (иначе false и ничего не отправлено).
+        /// </summary>
+        public async Task<bool> PushRoomAsync(long botUserId, string? roomName, int step, string? notice,
+            Func<BotUserModel, bool>? onlyIf = null, CancellationToken ct = default)
+        {
+            var user = await users.GetAsync(botUserId);
+            if (user == null || user.IsBlocked) return false;
+            if (onlyIf != null && !onlyIf(user)) return false;
+
+            var client = hub.Get(user.Messenger);
+            var request = new BotRequest
+            {
+                Message = new BotIncomingMessage { Messenger = user.Messenger, ChatId = user.ChatId, UserId = user.ExternalId },
+            };
+
+            var session = new BotSession
+            {
+                User = user,
+                Request = request,
+                Client = client,
+                Tariffs = tariffs,
+                IsAdmin = settings.Admins.IsAdmin(user.Messenger, user.ExternalId),
+                IsNewUser = false,
+                CancellationToken = ct,
+                Engine = this,
+            };
+            session.Response = new BotResponse(request);
+            session.Subscription = await subscriptions.GetActiveAsync(user.Id, ct);
+
+            BotResponse response;
+            try
+            {
+                response = await RedirectAsync(session, roomName ?? HomeRoomName, step, null, keepData: false, notice);
+                await saves.FlushAsync();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Error(ex, "[BotEngine] push room {Room} to user #{UserId} failed", roomName ?? HomeRoomName, user.Id);
+                return false;
+            }
+
+            FinalizeResponse(session, response);
+
+            user.LastKeyboardJson = response.BuildKeyboardMapJson();
+            await users.UpdateAsync(user);
+
+            return await sender.SendAsync(user, response, ct);
+        }
+
+        /// <summary>
         /// ВК присылает action в payload. ТГ (reply клавиатура) присылает текст кнопки —
         /// ищем его в последней отправленной клавиатуре юзера.
         /// </summary>
