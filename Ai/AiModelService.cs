@@ -12,7 +12,7 @@ using System.Text.Json.Schema;
 
 namespace CoreBotEngine.Ai
 {
-    /// <summary> Секция Bot:Ai. Env: Bot__Ai__ApiKey, Bot__Ai__Model </summary>
+    /// <summary> Секция Bot:Ai. Env: Bot__Ai__ApiKey, Bot__Ai__Model, Bot__Ai__FastModel </summary>
     public class AiSettings
     {
         /// <summary> Ключ proxyapi.ru (sk-...) </summary>
@@ -23,6 +23,18 @@ namespace CoreBotEngine.Ai
 
         /// <summary> Модель по умолчанию — дешёвая, для простых задач </summary>
         public string Model { get; set; } = "openai/gpt-5-mini";
+
+        /// <summary>
+        /// Вторая модель — дешевле и быстрее. Для валидаций и модерации (ContentModerationService),
+        /// вызывается через MakeFastRaw / MakeFastWithFormat. Пусто — используется Model
+        /// </summary>
+        public string FastModel { get; set; } = "openai/gpt-5-nano";
+
+        /// <summary>
+        /// reasoning_effort для FastModel: minimal / low / medium / high. Для gpt-5* "minimal" — самый быстрый ответ.
+        /// Пусто — параметр не отправляется (нужно для моделей без reasoning, например gpt-4.1-nano)
+        /// </summary>
+        public string FastReasoningEffort { get; set; } = "minimal";
 
         /// <summary> gpt-5 — "думающая" модель, ответ бывает 10–30 секунд </summary>
         public int TimeoutSeconds { get; set; } = 90;
@@ -65,22 +77,42 @@ namespace CoreBotEngine.Ai
 
         public bool IsEnabled => !string.IsNullOrWhiteSpace(settings.ApiKey);
 
+        /// <summary> Имя быстрой модели (FastModel или основная, если не задана) </summary>
+        public string FastModelName => string.IsNullOrWhiteSpace(settings.FastModel) ? settings.Model : settings.FastModel;
+
+        private string? FastEffort => string.IsNullOrWhiteSpace(settings.FastModel) || string.IsNullOrWhiteSpace(settings.FastReasoningEffort)
+            ? null
+            : settings.FastReasoningEffort.Trim();
+
         /// <summary> Просто текст в — текст из </summary>
         public Task<AiResponse<string>> MakeRaw(string prompt, string? systemPrompt = null, string? model = null, CancellationToken ct = default)
-            => CompleteAsync(systemPrompt, prompt, model, jsonMode: false, ct);
+            => CompleteAsync(systemPrompt, prompt, model, jsonMode: false, reasoningEffort: null, ct);
+
+        /// <summary> MakeRaw на быстрой дешёвой модели (Bot:Ai:FastModel) </summary>
+        public Task<AiResponse<string>> MakeFastRaw(string prompt, string? systemPrompt = null, CancellationToken ct = default)
+            => CompleteAsync(systemPrompt, prompt, FastModelName, jsonMode: false, FastEffort, ct);
+
+        /// <summary> MakeWithFormat на быстрой дешёвой модели (Bot:Ai:FastModel) — для проверок и валидаций </summary>
+        public Task<AiResponse<T>> MakeFastWithFormat<T>(string prompt, string? instructions = null, CancellationToken ct = default)
+            where T : class
+            => MakeWithFormatCore<T>(prompt, instructions, FastModelName, FastEffort, ct);
 
         /// <summary>
         /// Ответ в виде твоего класса-контракта. Схема строится из свойств класса,
         /// [Description("...")] на свойствах — подсказка модели, что туда писать.
         /// </summary>
-        public async Task<AiResponse<T>> MakeWithFormat<T>(string prompt, string? instructions = null, string? model = null, CancellationToken ct = default)
+        public Task<AiResponse<T>> MakeWithFormat<T>(string prompt, string? instructions = null, string? model = null, CancellationToken ct = default)
+            where T : class
+            => MakeWithFormatCore<T>(prompt, instructions, model, reasoningEffort: null, ct);
+
+        private async Task<AiResponse<T>> MakeWithFormatCore<T>(string prompt, string? instructions, string? model, string? reasoningEffort, CancellationToken ct)
             where T : class
         {
             var system = (string.IsNullOrWhiteSpace(instructions) ? "" : instructions.Trim() + "\n\n")
                 + "Ответь строго одним JSON-объектом, без пояснений и без markdown. JSON-схема ответа:\n"
                 + AiJsonSchema.For<T>();
 
-            var raw = await CompleteAsync(system, prompt, model, jsonMode: true, ct);
+            var raw = await CompleteAsync(system, prompt, model, jsonMode: true, reasoningEffort, ct);
             if (!raw.IsSuccess) return AiResponse<T>.Fail(raw.Error ?? "unknown", raw.Raw);
 
             var json = ExtractJson(raw.Value!);
@@ -99,7 +131,7 @@ namespace CoreBotEngine.Ai
             }
         }
 
-        private async Task<AiResponse<string>> CompleteAsync(string? system, string prompt, string? model, bool jsonMode, CancellationToken ct)
+        private async Task<AiResponse<string>> CompleteAsync(string? system, string prompt, string? model, bool jsonMode, string? reasoningEffort, CancellationToken ct)
         {
             if (!IsEnabled) return AiResponse<string>.Fail("AI не настроен: нет Bot:Ai:ApiKey");
 
@@ -113,6 +145,7 @@ namespace CoreBotEngine.Ai
                 ["messages"] = messages,
             };
             if (jsonMode) body["response_format"] = new { type = "json_object" };
+            if (!string.IsNullOrWhiteSpace(reasoningEffort)) body["reasoning_effort"] = reasoningEffort;
 
             using var request = new HttpRequestMessage(HttpMethod.Post, settings.BaseUrl.TrimEnd('/') + "/chat/completions")
             {

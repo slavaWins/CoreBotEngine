@@ -12,6 +12,13 @@ namespace CoreBotEngine.Data.Repositories
         public Task<BotUserModel?> FindAsync(EMessenger messenger, string externalId, CancellationToken ct = default)
             => GetDbSet().FirstOrDefaultAsync(x => x.Messenger == messenger && x.ExternalId == externalId, ct);
 
+        /// <summary> Логин занят другим юзером (логины хранятся в нижнем регистре) </summary>
+        public Task<bool> IsLoginTakenAsync(string login, long exceptUserId, CancellationToken ct = default)
+            => GetDbSet().AsNoTracking().AnyAsync(x => x.Login == login && x.Id != exceptUserId, ct);
+
+        public Task<BotUserModel?> FindByLoginAsync(string login, CancellationToken ct = default)
+            => GetDbSet().FirstOrDefaultAsync(x => x.Login == login.Trim().ToLower(), ct);
+
         /// <summary> Найти юзера по входящему сообщению или зарегать нового </summary>
         public async Task<(BotUserModel User, bool IsNew)> FindOrCreateAsync(
             BotIncomingMessage msg, IMessengerClient client, string homeRoom, CancellationToken ct = default)

@@ -26,6 +26,12 @@ namespace CoreBotEngine.Configs
         /// <summary> LLM через proxyapi.ru </summary>
         public AiSettings Ai { get; set; } = new();
 
+        /// <summary> Модерация публичного контента (имена, логины, тексты) </summary>
+        public ModerationSettings Moderation { get; set; } = new();
+
+        /// <summary> Профиль игрока: смена публичного имени и логина </summary>
+        public ProfileSettings Profile { get; set; } = new();
+
         /// <summary> Куда класть собранные картинки (ImageComposer). Пусто — {папка приложения}/Cache/Composed </summary>
         public string ImageCacheDir { get; set; } = "";
 
@@ -55,6 +61,28 @@ namespace CoreBotEngine.Configs
             var list = messenger == EMessenger.Telegram ? Telegram : Vk;
             return list.Any(x => x.Trim() == externalUserId);
         }
+    }
+
+    /// <summary> Секция Bot:Profile. Лимиты считаются по локальным суткам бота (UtcOffsetHours) </summary>
+    public class ProfileSettings
+    {
+        /// <summary> Можно ли менять публичное имя </summary>
+        public bool PublicNameChangeEnabled { get; set; } = true;
+
+        /// <summary> Сколько раз в сутки можно менять имя </summary>
+        public int PublicNameChangesPerDay { get; set; } = 1;
+
+        public int PublicNameMinLength { get; set; } = 2;
+        public int PublicNameMaxLength { get; set; } = 20;
+
+        /// <summary> Можно ли менять логин (в "⚙️ Аккаунт") </summary>
+        public bool LoginChangeEnabled { get; set; } = false;
+
+        /// <summary> Сколько раз в сутки можно менять логин </summary>
+        public int LoginChangesPerDay { get; set; } = 1;
+
+        public int LoginMinLength { get; set; } = 3;
+        public int LoginMaxLength { get; set; } = 20;
     }
 
     public class PaymentsSettings

@@ -154,6 +154,12 @@ namespace CoreBotEngine.Engine
                     room = nameof(TariffsRoom);
                     break;
 
+                case "/account":
+                case "/profile":
+                case BotActions.Account:
+                    room = nameof(AccountRoom);
+                    break;
+
                 case "/admin":
                 case BotActions.Admin:
                     if (s.IsAdmin) room = nameof(AdminRoom);

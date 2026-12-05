@@ -8,6 +8,7 @@ namespace CoreBotEngine.Data.Models
     /// <summary> Пользователь бота. Один человек в ТГ и в ВК — это два разных юзера </summary>
     [Index(nameof(Messenger), nameof(ExternalId), IsUnique = true)]
     [Index(nameof(CreatedAt))]
+    [Index(nameof(Login), IsUnique = true)]
     public class BotUserModel : IBaseModel
     {
         public long Id { get; set; }
@@ -31,6 +32,22 @@ namespace CoreBotEngine.Data.Models
         [MaxLength(128)]
         public string? UserName { get; set; }
 
+        /// <summary> Публичное имя (ник), которое видят другие игроки. null — берём имя из мессенджера. Меняется через ProfileService </summary>
+        [MaxLength(32)]
+        public string? PublicName { get; set; }
+
+        /// <summary> Уникальный логин (латиница, нижний регистр). null — не задан. Меняется через ProfileService </summary>
+        [MaxLength(32)]
+        public string? Login { get; set; }
+
+        /// <summary> Локальный день и счётчик смен имени — для лимита "N раз в сутки" </summary>
+        public DateOnly? PublicNameChangesDay { get; set; }
+        public int PublicNameChangesCount { get; set; }
+
+        /// <summary> Локальный день и счётчик смен логина </summary>
+        public DateOnly? LoginChangesDay { get; set; }
+        public int LoginChangesCount { get; set; }
+
         /// <summary> Текущий рум (имя класса) </summary>
         [MaxLength(128)]
         public string Room { get; set; } = "";
@@ -51,7 +68,8 @@ namespace CoreBotEngine.Data.Models
         public DateTime? UpdatedAt { get; set; }
 
         [NotMapped]
-        public string DisplayName => !string.IsNullOrWhiteSpace(FirstName) ? FirstName!
+        public string DisplayName => !string.IsNullOrWhiteSpace(PublicName) ? PublicName!
+            : !string.IsNullOrWhiteSpace(FirstName) ? FirstName!
             : !string.IsNullOrWhiteSpace(UserName) ? UserName!
             : "#" + Id;
     }

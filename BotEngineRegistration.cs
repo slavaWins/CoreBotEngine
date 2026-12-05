@@ -10,6 +10,7 @@ using CoreBotEngine.Messengers;
 using CoreBotEngine.Messengers.Telegram;
 using CoreBotEngine.Messengers.Vk;
 using CoreBotEngine.Payments;
+using CoreBotEngine.Profile;
 using CoreBotEngine.Saves;
 using CoreBotEngine.Support;
 using Serilog.Events;
@@ -46,6 +47,8 @@ namespace CoreBotEngine
             services.AddSingleton(settings);
             services.AddSingleton(settings.Telegram);
             services.AddSingleton(settings.Vk);
+            services.AddSingleton(settings.Moderation);
+            services.AddSingleton(settings.Profile);
             services.AddSingleton(options);
             services.AddSingleton<RoomRegistry>();
             services.AddSingleton<TariffCatalog>();
@@ -90,6 +93,8 @@ namespace CoreBotEngine
             services.AddSingleton(settings.Ai);
             services.AddHttpClient(AiModelService.HttpName, c => c.Timeout = TimeSpan.FromSeconds(settings.Ai.TimeoutSeconds));
             services.AddSingleton<AiModelService>();
+            services.AddSingleton<ContentModerationService>();
+            services.AddScoped<ProfileService>();
             services.AddSingleton<ImageComposer>();
 
             // Фоновые
@@ -102,7 +107,7 @@ namespace CoreBotEngine
                 options.HomeRoom.Name,
                 string.Join(", ", settings.Tariffs.Select(x => x.Key)),
                 settings.Admins.Telegram.Count, settings.Admins.Vk.Count,
-                string.IsNullOrWhiteSpace(settings.Ai.ApiKey) ? "off" : settings.Ai.Model);
+                string.IsNullOrWhiteSpace(settings.Ai.ApiKey) ? "off" : settings.Ai.Model + " / fast " + settings.Ai.FastModel);
 
             return services;
         }

@@ -14,6 +14,7 @@ namespace CoreBotEngine.Engine
         public const string Buy = "core.buy";
         public const string Subscription = "core.subscription";
         public const string Admin = "core.admin";
+        public const string Account = "core.account";
     }
 
     /// <summary>
@@ -143,6 +144,7 @@ namespace CoreBotEngine.Engine
         {
             AddLine();
             AddButton("💳 Подписка", BotActions.Subscription);
+            AddButton("⚙️ Аккаунт", BotActions.Account);
             if (IsAdmin) AddButton("🛠 Админка", BotActions.Admin);
         }
 

@@ -26,9 +26,66 @@ builder.Services.AddBotSeed<MySeed>();             // при необходим�
 |---|---|
 | `Messengers/` | клиенты и поллинг ТГ/ВК без сторонних пакетов |
 | `Engine/` | `BaseRoom`, `BotEngine`, роутинг, отправка |
-| `Rooms/` | общие румы: `SubscriptionRoom`, `TariffsRoom`, `TestPaymentRoom`, `AdminRoom` |
+| `Rooms/` | общие румы: `SubscriptionRoom`, `TariffsRoom`, `TestPaymentRoom`, `AdminRoom`, `AccountRoom` |
+| `Ai/` | `AiModelService` (LLM), `ContentModerationService` (модерация) |
+| `Profile/` | `ProfileService`: публичное имя и логин игрока |
+| `Commons/` | `BotTime`, `BotFormat` (числа, прогресс-бары) |
 | `Payments/` | тарифы, `IPaymentProvider`, `PaymentService`, `SubscriptionService` |
 | `Data/` | модели `bot_*`, репозитории, сиды |
 | `Admin/` | статистика для админки |
 
 Рум движка можно переопределить: создай в боте класс с тем же именем (например `TariffsRoom`) — будет использован он.
+
+## Форматирование (`Commons/BotFormat`)
+
+```csharp
+BotFormat.Number(151);          // "151"
+BotFormat.Number(1525);         // "1.52к"
+BotFormat.Number(2_000_000);    // "2кк"
+Save.Coins.ToShortNumber();     // то же экстеншеном (int, long, double, decimal)
+BotFormat.Number(1525, 1, "k"); // "1.5k" — знаков после точки и буква тысячи
+
+BotFormat.ProgressBar(3, 6, 6, "⭐", "☆");  // "⭐⭐⭐☆☆☆"
+BotFormat.ProgressBar(hp, maxHp, 10);       // 🟩🟩🟩⬜... (по умолчанию 🟩/⬜)
+BotFormat.Percent(1, 3);                    // "33%"
+```
+
+Дробная часть обрезается, а не округляется: 999 999 -> `999.99к`, полный прогресс-бар — только при 100%.
+
+## AI: две модели
+
+`Bot:Ai:Model` — основная (`MakeRaw`, `MakeWithFormat`), `Bot:Ai:FastModel` — дешёвая и быстрая для проверок
+(`MakeFastRaw`, `MakeFastWithFormat`). `FastReasoningEffort` (`minimal` для gpt-5*) — пусто для моделей без reasoning.
+
+## Модерация (`ContentModerationService`)
+
+Имена, логины и любой текст, который увидят другие игроки. Сначала локальный стоп-лист (мат, в том числе
+замаскированный латиницей/цифрами/точками; служебные имена; ссылки) — бесплатно и мгновенно, потом `FastModel`
+(мат, оскорбления, расизм, политика, экстремизм, 18+, наркотики, реклама).
+
+```csharp
+var m = await moderation.CheckAsync(text, EModerationKind.Text, Ct); // PublicName / Login / Text
+if (!m.IsAllowed) return await Refresh(m.UserMessage);
+
+if (!await moderation.IsAllowedAsync(clanName)) ...                  // когда причина не нужна
+```
+
+`m.IsChecked = false` — AI не ответил; тогда `IsAllowed` = `Bot:Moderation:AllowWhenAiFails` (по умолчанию `false`).
+Свои стоп-слова — `Bot:Moderation:ExtraBannedWords`.
+
+## Профиль игрока (`ProfileService`, `AccountRoom`)
+
+`BotUserModel.PublicName` — публичное имя (`DisplayName` берёт его первым), `Login` — уникальный логин (латиница).
+Кнопка "⚙️ Аккаунт" в `AddCoreMenuButtons()`, команды `/account`, `/profile`.
+
+```json
+"Profile": {
+  "PublicNameChangeEnabled": true, "PublicNameChangesPerDay": 1,
+  "LoginChangeEnabled": false,     "LoginChangesPerDay": 1
+}
+```
+
+Лимит — по локальным суткам бота. Неудачная попытка (формат, модерация, занятый логин) лимит не тратит.
+Из своего кода: `await profile.ChangePublicNameAsync(User, newName, Ct)` — вернёт `IsSuccess` и готовый `Message`.
+
+Новые поля в `bot_users` — в боте нужна миграция (в GameBotService уже есть `bot_user_profile`).
