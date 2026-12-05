@@ -118,6 +118,25 @@ namespace CoreBotEngine.Commons
 
         #endregion
 
+        #region Время
+
+        /// <summary>
+        /// Длительность коротко: 7 с, 1 мин 5 с, 2 ч 5 мин, 3 д 4 ч. Секунды округляются вверх (0.2 с -> "1 с").
+        /// </summary>
+        public static string Duration(TimeSpan span)
+        {
+            var total = (long)Math.Ceiling(Math.Max(0, span.TotalSeconds));
+            if (total < 60) return total + " с";
+
+            long d = total / 86400, h = total % 86400 / 3600, m = total % 3600 / 60, s = total % 60;
+
+            if (d > 0) return h > 0 ? $"{d} д {h} ч" : $"{d} д";
+            if (h > 0) return m > 0 ? $"{h} ч {m} мин" : $"{h} ч";
+            return s > 0 ? $"{m} мин {s} с" : $"{m} мин";
+        }
+
+        #endregion
+
         private static string Repeat(string s, int count)
         {
             if (count <= 0 || string.IsNullOrEmpty(s)) return "";

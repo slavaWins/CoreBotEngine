@@ -83,7 +83,7 @@ namespace CoreBotEngine.Messengers.Vk
             return _groupId = (ulong)id;
         }
 
-        public async Task SendAsync(string chatId, BotOutgoingMessage message, CancellationToken ct = default)
+        public async Task<string?> SendAsync(string chatId, BotOutgoingMessage message, CancellationToken ct = default)
         {
             await EnsureAuthorizedAsync(ct);
 
@@ -91,18 +91,55 @@ namespace CoreBotEngine.Messengers.Vk
 
             try
             {
-                await SendCoreAsync(peerId, message, useCache: true, ct);
+                return await SendCoreAsync(peerId, message, useCache: true, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException && message.Media.Any(m => _attachments.ContainsKey(m.Source)))
             {
                 // кэшированное вложение могло стать недоступным — грузим заново
                 Log.Warning("[VK] send with cached attachments failed ({Err}), re-upload", ex.Message);
                 foreach (var m in message.Media) _attachments.TryRemove(m.Source, out _);
-                await SendCoreAsync(peerId, message, useCache: false, ct);
+                return await SendCoreAsync(peerId, message, useCache: false, ct);
             }
         }
 
-        private async Task SendCoreAsync(long peerId, BotOutgoingMessage message, bool useCache, CancellationToken ct)
+        /// <summary>
+        /// messages.edit напрямую через HTTP (как saveMessagesPhoto). ВК даёт редактировать сообщения не старше 24 ч.
+        /// Клавиатуру не передаём — обычная клавиатура ВК висит на диалоге и не меняется.
+        /// </summary>
+        public async Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default)
+        {
+            if (!long.TryParse(messageId, out var id) || id <= 0) return false;
+
+            var form = new Dictionary<string, string>
+            {
+                ["peer_id"] = chatId,
+                ["message_id"] = id.ToString(),
+                ["message"] = MessengerTextHelper.Cut(text),
+                ["keep_forward_messages"] = "1",
+                ["keep_snippets"] = "1",
+                ["dont_parse_links"] = "1",
+                ["group_id"] = (await GetGroupIdAsync(ct)).ToString(),
+                ["access_token"] = settings.Token,
+                ["v"] = ApiVersion,
+            };
+
+            var http = httpFactory.CreateClient();
+            using var content = new FormUrlEncodedContent(form);
+            using var resp = await http.PostAsync("https://api.vk.com/method/messages.edit", content, ct);
+            var raw = await resp.Content.ReadAsStringAsync(ct);
+
+            var err = JsonNode.Parse(raw)?["error"];
+            if (err != null)
+            {
+                // 909 — слишком старое, 15/100 — нет доступа / нет такого сообщения
+                Log.Information("[VK] edit {MessageId} in {Peer} failed {Code}: {Err}", messageId, chatId, err["error_code"].Str(), err["error_msg"].Str());
+                return false;
+            }
+
+            return true;
+        }
+
+        private async Task<string?> SendCoreAsync(long peerId, BotOutgoingMessage message, bool useCache, CancellationToken ct)
         {
             var text = MessengerTextHelper.Cut(message.Text);
             var attachments = new List<MediaAttachment>();
@@ -140,7 +177,8 @@ namespace CoreBotEngine.Messengers.Vk
                 prm.Keyboard = BuildKeyboard(kb, withPayload: true) ?? BuildKeyboard(kb, withPayload: false);
             }
 
-            await _api.Messages.SendAsync(prm, ct);
+            var messageId = await _api.Messages.SendAsync(prm, ct);
+            return messageId > 0 ? messageId.ToString() : null;
         }
 
         private async Task<MediaAttachment> GetAttachmentAsync(BotMedia media, long peerId, bool useCache, CancellationToken ct)

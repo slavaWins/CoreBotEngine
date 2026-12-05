@@ -1,9 +1,11 @@
 using CoreBotEngine.Ai;
+using CoreBotEngine.Engine;
 using CoreBotEngine.Messengers;
 using CoreBotEngine.Messengers.Telegram;
 using CoreBotEngine.Messengers.Vk;
 using CoreBotEngine.Payments;
 using CoreBotEngine.Payments.Tinkoff;
+using CoreBotEngine.TimedActions;
 
 namespace CoreBotEngine.Configs
 {
@@ -32,6 +34,12 @@ namespace CoreBotEngine.Configs
 
         /// <summary> Профиль игрока: смена публичного имени и логина </summary>
         public ProfileSettings Profile { get; set; } = new();
+
+        /// <summary> Notify-сообщения: когда править последнее, а когда слать новое </summary>
+        public NotifySettings Notify { get; set; } = new();
+
+        /// <summary> Действия по таймеру: частота и лимит обновлений прогресса </summary>
+        public TimedActionsSettings TimedActions { get; set; } = new();
 
         /// <summary> Куда класть собранные картинки (ImageComposer). Пусто — {папка приложения}/Cache/Composed </summary>
         public string ImageCacheDir { get; set; } = "";

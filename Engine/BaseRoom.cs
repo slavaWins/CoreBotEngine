@@ -4,6 +4,7 @@ using CoreBotEngine.Messengers;
 using CoreBotEngine.Payments;
 using CoreBotEngine.Rooms;
 using CoreBotEngine.Saves;
+using CoreBotEngine.TimedActions;
 
 namespace CoreBotEngine.Engine
 {
@@ -15,6 +16,9 @@ namespace CoreBotEngine.Engine
         public const string Subscription = "core.subscription";
         public const string Admin = "core.admin";
         public const string Account = "core.account";
+
+        /// <summary> Экран действий по таймеру (TimedActionRoom). Команда /timers </summary>
+        public const string TimedActions = "core.timed";
     }
 
     /// <summary>
@@ -140,6 +144,13 @@ namespace CoreBotEngine.Engine
             }
         }
 
+        /// <summary>
+        /// Notify-сообщение: отредактировать последнее notify-сообщение юзера в слоте, а если его нет или оно давнее —
+        /// отправить новое. Клавиатуру не трогает. Чтобы ответ рума сам стал notify-сообщением — Response.AsNotify(slot).
+        /// </summary>
+        protected Task<bool> NotifyAsync(string text, string slot = NotifySlots.Main)
+            => Session.Engine.Sender.NotifyAsync(User, text, slot, Ct);
+
         protected void AddCoreMenuButtons()
         {
             AddLine();
@@ -165,6 +176,10 @@ namespace CoreBotEngine.Engine
         protected Task<BotResponse> SetRoom(string roomName, int step = 0, object? data = null, string? notice = null)
             => Session.Engine.RedirectAsync(Session, roomName, step, data == null ? null : RoomData.Serialize(data), keepData: false, notice);
 
+        /// <summary> Перейти в рум с уже сериализованным контекстом (RoomData.Serialize) </summary>
+        protected Task<BotResponse> SetRoomRaw(string roomName, int step, string? dataJson, string? notice = null)
+            => Session.Engine.RedirectAsync(Session, roomName, step, dataJson, keepData: false, notice);
+
         /// <summary> Перейти на шаг текущего рума. Контекст рума сохраняется </summary>
         protected Task<BotResponse> SetStep(int step, string? notice = null)
             => Session.Engine.RedirectAsync(Session, User.Room, step, null, keepData: true, notice);
@@ -175,6 +190,47 @@ namespace CoreBotEngine.Engine
         /// <summary> На главную (HomeRoom бота) </summary>
         protected Task<BotResponse> GoHome(string? notice = null)
             => Session.Engine.RedirectAsync(Session, Session.Engine.HomeRoomName, 0, null, keepData: false, notice);
+
+        #endregion
+
+        #region Действия по таймеру
+
+        /// <summary>
+        /// Запустить действие по таймеру и показать экран ожидания (TimedActionRoom) с прогрессом и кнопкой "🔄 Обновить".
+        /// В конце юзера переведут в request.ResultRoom, request.Data придёт туда через GetData&lt;T&gt;().
+        ///   return await StartTimedAction(new TimedActionRequest { Key = "chest.open", Title = "📦 Открываем ящик",
+        ///       Duration = TimeSpan.FromSeconds(7), Data = reward }.ResultIn&lt;ChestRewardRoom&gt;());
+        /// Если такое действие (Key) уже идёт — новое не создаётся, просто откроется экран текущего.
+        /// </summary>
+        protected async Task<BotResponse> StartTimedAction(TimedActionRequest request)
+        {
+            var action = await Session.Engine.TimedActions.StartAsync(User.Id, request, Ct);
+            return await OpenTimedAction(action);
+        }
+
+        /// <summary> Показать экран ожидания конкретного действия </summary>
+        protected Task<BotResponse> OpenTimedAction(TimedActionModel action)
+            => SetRoom(nameof(TimedActionRoom), 0, new TimedActionRoomData { ActionId = action.Id });
+
+        /// <summary> Открытое действие юзера с таким ключом (идёт или ждёт, когда заберут) или null </summary>
+        protected Task<TimedActionModel?> GetTimedActionAsync(string key)
+            => Session.Engine.TimedActions.FindOpenByKeyAsync(User.Id, key, Ct);
+
+        /// <summary> Кнопка "⏳ 5 с" / "✅ Готово", если у юзера есть открытые действия по таймеру (например, на главной) </summary>
+        protected async Task AddTimedActionsButtonAsync()
+        {
+            var list = await Session.Engine.TimedActions.GetOpenAsync(User.Id, Ct);
+            if (list.Count == 0) return;
+
+            var now = DateTime.UtcNow;
+            var ready = list.Count(x => x.Status == ETimedActionStatus.Ready || x.EndsAt <= now);
+
+            var text = ready > 0
+                ? "✅ Готово" + (ready > 1 ? $" ({ready})" : "")
+                : "⏳ " + BotFormat.Duration(list.Min(x => x.EndsAt) - now);
+
+            AddButton(text, BotActions.TimedActions);
+        }
 
         #endregion
 

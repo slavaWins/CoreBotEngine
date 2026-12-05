@@ -44,6 +44,19 @@ namespace CoreBotEngine.Engine
 
         public List<List<BotButton>> Rows { get; } = new();
 
+        /// <summary> Не null — после отправки ответ запомнится как notify-сообщение в этом слоте (его потом можно править) </summary>
+        public string? NotifySlot { get; set; }
+
+        /// <summary>
+        /// Отправить этот ответ как notify-сообщение: оно уйдёт новым сообщением (с клавиатурой),
+        /// а дальше BotNotifier.NotifyAsync / BotSender.NotifyAsync с тем же слотом будут его редактировать.
+        /// </summary>
+        public BotResponse AsNotify(string slot = NotifySlots.Main)
+        {
+            NotifySlot = slot;
+            return this;
+        }
+
         public int ButtonsCount => Rows.Sum(r => r.Count);
 
         /// <summary>
@@ -110,6 +123,7 @@ namespace CoreBotEngine.Engine
 
         public BotResponse Reset()
         {
+            NotifySlot = null;
             Text = "";
             Media.Clear();
             Rows.Clear();

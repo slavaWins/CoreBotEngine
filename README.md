@@ -29,7 +29,8 @@ builder.Services.AddBotSeed<MySeed>();             // при необходим�
 | `Rooms/` | общие румы: `SubscriptionRoom`, `TariffsRoom`, `TestPaymentRoom`, `AdminRoom`, `AccountRoom` |
 | `Ai/` | `AiModelService` (LLM), `ContentModerationService` (модерация) |
 | `Profile/` | `ProfileService`: публичное имя и логин игрока |
-| `Commons/` | `BotTime`, `BotFormat` (числа, прогресс-бары) |
+| `Commons/` | `BotTime`, `BotFormat` (числа, прогресс-бары, длительность) |
+| `TimedActions/` | действия по таймеру: модель, сервис, воркер (`TimedActionRoom` — экран ожидания) |
 | `Payments/` | тарифы, `IPaymentProvider`, `PaymentService`, `SubscriptionService` |
 | `Data/` | модели `bot_*`, репозитории, сиды |
 | `Admin/` | статистика для админки |
@@ -48,9 +49,52 @@ BotFormat.Number(1525, 1, "k"); // "1.5k" — знаков после точки
 BotFormat.ProgressBar(3, 6, 6, "⭐", "☆");  // "⭐⭐⭐☆☆☆"
 BotFormat.ProgressBar(hp, maxHp, 10);       // 🟩🟩🟩⬜... (по умолчанию 🟩/⬜)
 BotFormat.Percent(1, 3);                    // "33%"
+BotFormat.Duration(TimeSpan.FromSeconds(65)); // "1 мин 5 с" (7 с, 2 ч 5 мин, 3 д 4 ч)
 ```
 
 Дробная часть обрезается, а не округляется: 999 999 -> `999.99к`, полный прогресс-бар — только при 100%.
+
+## Notify-сообщения (правка последнего сообщения)
+
+Сообщение-статус, которое бот потом **редактирует**, а не шлёт заново (прогресс, "оплата проверяется" и т.п.). ТГ и ВК.
+
+- `await NotifyAsync("текст")` в руме / `BotNotifier.NotifyAsync(userId, "текст")` в фоне — правит последнее
+  notify-сообщение юзера; если его нет, оно давнее или не редактируется — отправляет новое. Клавиатуру не трогает.
+- `Response.AsNotify(slot)` — ответ рума (с клавиатурой) уходит новым сообщением и запоминается как notify.
+- Слоты (`NotifySlots.Main` по умолчанию): в каждом слоте помнится своё сообщение. Экраны настроек/оплаты
+  обычные — их notify не затирает.
+- "Давнее" — `Bot:Notify`: старше `EditMaxAgeMinutes` или после него в чате больше `EditMaxMessagesAfter` сообщений.
+- Хранится в памяти: после рестарта просто уйдёт новое сообщение. ТГ правит до 48 ч, ВК — до 24 ч.
+- Транспорт: `IMessengerClient.SendAsync` возвращает id сообщения, `EditTextAsync(chatId, messageId, text)`.
+
+## Действия по таймеру (`TimedActions`)
+
+Открыть ящик, отремонтировать машину и т.п.: идёт N секунд, прогресс виден, в конце — переход в рум с контекстом.
+
+```csharp
+if (AddButton("📦 Открыть ящик", "open").Is)
+    return await StartTimedAction(new TimedActionRequest
+    {
+        Key = "chest.open",                       // одно открытое действие с таким ключом на юзера
+        Title = "📦 Вы открываете ящик…",
+        Duration = TimeSpan.FromSeconds(7),
+        Data = new ChestOpenResult { Coins = 120 }, // любой класс — придёт в рум результата
+        // ForceTransition = true — перевести в конце, даже если юзер ушёл в другой рум
+    }.ResultIn<ChestRewardRoom>());
+
+// в ChestRewardRoom:
+var reward = GetData<ChestOpenResult>();
+```
+
+- Юзер попадает на экран ожидания `TimedActionRoom`: прогресс-бар, сколько осталось, "🔄 Обновить", "🏠 На главную".
+  Экран — notify-сообщение действия, `TimedActionWorker` его правит: не чаще `MinUpdateIntervalSeconds` (3 с) и не больше
+  `MaxAutoUpdates` (6) раз за действие. Интервал = max(3 с, длительность / 7).
+- Ушёл в настройки/оплату — правится сообщение прогресса, а не их экраны (сообщение уехало далеко — придёт новое).
+- Время вышло: юзер на экране ожидания (или `ForceTransition`) — переход в `ResultRoom` с `Data`. Иначе действие
+  `Ready`, в сообщении "✅ Готово" + `/timers`. Забрать — `/timers`, кнопка `AddTimedActionsButtonAsync()` (на главной) или `OpenTimedAction(action)`.
+- `GetTimedActionAsync(key)` — идёт ли уже такое действие. Ресурсы списывать до `StartTimedAction`, награду
+  начислять в руме результата с флагом в контексте (как `Claimed` в `ChestOpenResult`), чтобы не начислить дважды.
+- Таблица `bot_timed_actions` (переживает рестарт). Настройки — `Bot:TimedActions`. Пример — `GameBotService/Domain/Rooms/ChestRoom.cs`.
 
 ## AI: две модели
 

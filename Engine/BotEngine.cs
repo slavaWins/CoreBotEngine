@@ -5,6 +5,7 @@ using CoreBotEngine.Messengers;
 using CoreBotEngine.Payments;
 using CoreBotEngine.Rooms;
 using CoreBotEngine.Saves;
+using CoreBotEngine.TimedActions;
 
 namespace CoreBotEngine.Engine
 {
@@ -25,7 +26,9 @@ namespace CoreBotEngine.Engine
         BotNotifier notifier,
         SubscriptionService subscriptions,
         MessengerHub hub,
-        BotSender sender)
+        BotSender sender,
+        TimedActionService timedActions,
+        NotifyMessageStore notifyStore)
     {
         public string HomeRoomName => options.HomeRoom!.Name;
 
@@ -35,12 +38,19 @@ namespace CoreBotEngine.Engine
 
         internal PlayerSaveService Saves => saves;
 
+        internal BotSender Sender => sender;
+
+        internal TimedActionService TimedActions => timedActions;
+
         public async Task ProcessAsync(BotIncomingMessage msg, CancellationToken ct)
         {
             var client = hub.Get(msg.Messenger);
 
             var (user, isNew) = await users.FindOrCreateAsync(msg, client, HomeRoomName, ct);
             if (user.IsBlocked) return;
+
+            // сообщение юзера тоже "сдвигает" notify-сообщения вверх
+            notifyStore.OnChatMessage(user.Id);
 
             var request = new BotRequest
             {
@@ -106,7 +116,7 @@ namespace CoreBotEngine.Engine
         /// onlyIf — показать, только если юзер сейчас в нужном состоянии (иначе false и ничего не отправлено).
         /// </summary>
         public async Task<bool> PushRoomAsync(long botUserId, string? roomName, int step, string? notice,
-            Func<BotUserModel, bool>? onlyIf = null, CancellationToken ct = default)
+            Func<BotUserModel, bool>? onlyIf = null, CancellationToken ct = default, string? dataJson = null)
         {
             var user = await users.GetAsync(botUserId);
             if (user == null || user.IsBlocked) return false;
@@ -135,7 +145,7 @@ namespace CoreBotEngine.Engine
             BotResponse response;
             try
             {
-                response = await RedirectAsync(session, roomName ?? HomeRoomName, step, null, keepData: false, notice);
+                response = await RedirectAsync(session, roomName ?? HomeRoomName, step, dataJson, keepData: false, notice);
                 await saves.FlushAsync();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -210,6 +220,11 @@ namespace CoreBotEngine.Engine
                 case "/profile":
                 case BotActions.Account:
                     room = nameof(AccountRoom);
+                    break;
+
+                case "/timers":
+                case BotActions.TimedActions:
+                    room = nameof(TimedActionRoom);
                     break;
 
                 case "/admin":

@@ -94,7 +94,14 @@ namespace CoreBotEngine.Messengers
 
         bool IsEnabled { get; }
 
-        Task SendAsync(string chatId, BotOutgoingMessage message, CancellationToken ct = default);
+        /// <summary> Отправить сообщение. Вернёт id текстового сообщения (для редактирования) или null </summary>
+        Task<string?> SendAsync(string chatId, BotOutgoingMessage message, CancellationToken ct = default);
+
+        /// <summary>
+        /// Заменить текст уже отправленного сообщения бота. Клавиатуру не трогает.
+        /// false — отредактировать нельзя (удалено, слишком старое, не найдено) — тогда шлите новое.
+        /// </summary>
+        Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default);
 
         /// <summary> Имя юзера, если транспорт не отдаёт его в апдейте (ВК) </summary>
         Task<string?> GetUserNameAsync(string userId, CancellationToken ct = default);

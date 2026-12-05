@@ -35,31 +35,77 @@ namespace CoreBotEngine.Engine
         }
     }
 
-    /// <summary> Отправка ответа юзеру + лог </summary>
-    public class BotSender(MessengerHub hub, BotMessageLogRepository logs)
+    /// <summary> Отправка ответа юзеру + лог. Notify-сообщения: правка последнего или новое </summary>
+    public class BotSender(MessengerHub hub, BotMessageLogRepository logs, NotifyMessageStore notifyStore)
     {
-        public Task<bool> SendAsync(BotUserModel user, BotResponse response, CancellationToken ct = default)
-            => SendAsync(user, response.ToOutgoing(), ct);
+        /// <summary> Ответ рума. Если рум пометил ответ Response.AsNotify(slot) — запомним его как notify-сообщение </summary>
+        public async Task<bool> SendAsync(BotUserModel user, BotResponse response, CancellationToken ct = default)
+        {
+            var (ok, messageId) = await SendCoreAsync(user, response.ToOutgoing(), ct);
+
+            if (ok && response.NotifySlot != null)
+            {
+                if (messageId != null) notifyStore.Remember(user.Id, response.NotifySlot, messageId);
+                else notifyStore.Forget(user.Id, response.NotifySlot);
+            }
+
+            return ok;
+        }
 
         public async Task<bool> SendAsync(BotUserModel user, BotOutgoingMessage message, CancellationToken ct = default)
+            => (await SendCoreAsync(user, message, ct)).Ok;
+
+        /// <summary>
+        /// Notify-сообщение: отредактировать последнее notify-сообщение юзера в этом слоте,
+        /// а если его нет, оно давнее (Bot:Notify) или не редактируется — отправить новое.
+        /// Клавиатуру не трогает. Так прогресс/статус не затирает экраны настроек, оплаты и т.д.
+        /// </summary>
+        public async Task<bool> NotifyAsync(BotUserModel user, string text, string slot = NotifySlots.Main, CancellationToken ct = default)
+        {
+            var client = hub.Get(user.Messenger);
+            if (!client.IsEnabled) return false;
+
+            var last = notifyStore.GetEditable(user.Id, slot);
+            if (last != null)
+            {
+                try
+                {
+                    if (await client.EditTextAsync(user.ChatId, last.MessageId, text, ct)) return true;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log.Warning("[Sender] edit notify of #{UserId} ({Messenger}) failed: {Err}", user.Id, user.Messenger, ex.Message);
+                }
+            }
+
+            var (ok, messageId) = await SendCoreAsync(user, new BotOutgoingMessage { Text = text }, ct);
+
+            if (ok && messageId != null) notifyStore.Remember(user.Id, slot, messageId);
+            else notifyStore.Forget(user.Id, slot);
+
+            return ok;
+        }
+
+        private async Task<(bool Ok, string? MessageId)> SendCoreAsync(BotUserModel user, BotOutgoingMessage message, CancellationToken ct)
         {
             var client = hub.Get(user.Messenger);
             if (!client.IsEnabled)
             {
                 Log.Warning("[Sender] {Messenger} disabled, message to #{UserId} dropped", user.Messenger, user.Id);
-                return false;
+                return (false, null);
             }
 
             try
             {
-                await client.SendAsync(user.ChatId, message, ct);
+                var messageId = await client.SendAsync(user.ChatId, message, ct);
+                notifyStore.OnChatMessage(user.Id);
                 await logs.LogAsync(user, EMessageDirection.Out, message.Text, null);
-                return true;
+                return (true, messageId);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Log.Warning("[Sender] send to #{UserId} ({Messenger}) failed: {Err}", user.Id, user.Messenger, ex.Message);
-                return false;
+                return (false, null);
             }
         }
     }
@@ -81,15 +127,32 @@ namespace CoreBotEngine.Engine
         }
 
         /// <summary>
+        /// Notify-сообщение вне диалога: правит последнее notify-сообщение юзера в слоте или шлёт новое
+        /// (см. BotSender.NotifyAsync). Клавиатуру не трогает.
+        /// </summary>
+        public async Task<bool> NotifyAsync(long botUserId, string text, string slot = NotifySlots.Main, CancellationToken ct = default)
+        {
+            using var scope = scopeFactory.CreateScope();
+            var users = scope.ServiceProvider.GetRequiredService<BotUserRepository>();
+            var sender = scope.ServiceProvider.GetRequiredService<BotSender>();
+
+            var user = await users.GetAsync(botUserId);
+            if (user == null || user.IsBlocked) return false;
+
+            return await sender.NotifyAsync(user, text, slot, ct);
+        }
+
+        /// <summary>
         /// Перевести юзера в рум и отправить его экран с клавиатурой (notice — сверху текста).
         /// roomName = null — главная. onlyIf — только если юзер сейчас в нужном состоянии. Вернёт false, если не отправлено.
+        /// dataJson — контекст для рума (GetData&lt;T&gt;() там), RoomData.Serialize(obj).
         /// </summary>
         public async Task<bool> PushRoomAsync(long botUserId, string? roomName, int step, string? notice,
-            Func<BotUserModel, bool>? onlyIf = null, CancellationToken ct = default)
+            Func<BotUserModel, bool>? onlyIf = null, CancellationToken ct = default, string? dataJson = null)
         {
             using var scope = scopeFactory.CreateScope();
             var engine = scope.ServiceProvider.GetRequiredService<BotEngine>();
-            return await engine.PushRoomAsync(botUserId, roomName, step, notice, onlyIf, ct);
+            return await engine.PushRoomAsync(botUserId, roomName, step, notice, onlyIf, ct, dataJson);
         }
     }
 }

@@ -47,7 +47,7 @@ namespace CoreBotEngine.Messengers.Telegram
             BotUserName = userName;
         }
 
-        public async Task SendAsync(string chatId, BotOutgoingMessage message, CancellationToken ct = default)
+        public async Task<string?> SendAsync(string chatId, BotOutgoingMessage message, CancellationToken ct = default)
         {
             var chat = new ChatId(long.Parse(chatId));
 
@@ -76,7 +76,30 @@ namespace CoreBotEngine.Messengers.Telegram
                 };
             }
 
-            await Bot.SendMessage(chat, MessengerTextHelper.Cut(message.Text), replyMarkup: markup, cancellationToken: ct);
+            var sent = await Bot.SendMessage(chat, MessengerTextHelper.Cut(message.Text), replyMarkup: markup, cancellationToken: ct);
+            return sent.Id.ToString();
+        }
+
+        public async Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default)
+        {
+            if (!int.TryParse(messageId, out var id)) return false;
+
+            try
+            {
+                await Bot.EditMessageText(new ChatId(long.Parse(chatId)), id, MessengerTextHelper.Cut(text), cancellationToken: ct);
+                return true;
+            }
+            catch (ApiRequestException ex) when (ex.Message.Contains("not modified", StringComparison.OrdinalIgnoreCase))
+            {
+                // тот же текст — считаем, что всё ок
+                return true;
+            }
+            catch (ApiRequestException ex)
+            {
+                // удалено, слишком старое (48 ч), не текстовое и т.п.
+                Log.Information("[Telegram] edit {MessageId} in {Chat} failed: {Err}", messageId, chatId, ex.Message);
+                return false;
+            }
         }
 
         private async Task SendMediaAsync(ChatId chat, BotMedia media, CancellationToken ct)

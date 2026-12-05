@@ -14,6 +14,7 @@ using CoreBotEngine.Payments.Tinkoff;
 using CoreBotEngine.Profile;
 using CoreBotEngine.Saves;
 using CoreBotEngine.Support;
+using CoreBotEngine.TimedActions;
 using Serilog.Events;
 
 namespace CoreBotEngine
@@ -50,6 +51,8 @@ namespace CoreBotEngine
             services.AddSingleton(settings.Vk);
             services.AddSingleton(settings.Moderation);
             services.AddSingleton(settings.Profile);
+            services.AddSingleton(settings.Notify);
+            services.AddSingleton(settings.TimedActions);
             services.AddSingleton(options);
             services.AddSingleton<RoomRegistry>();
             services.AddSingleton<TariffCatalog>();
@@ -78,10 +81,15 @@ namespace CoreBotEngine
             // Движок
             services.AddSingleton<BotUpdateDispatcher>();
             services.AddSingleton<BotNotifier>();
+            services.AddSingleton<NotifyMessageStore>();
             services.AddScoped<BotEngine>();
             services.AddScoped<BotSender>();
             services.AddScoped<GroupChatHandler>();
             services.AddScoped<SupportService>();
+
+            // Действия по таймеру (открыть ящик, ремонт...) + notify-сообщения с прогрессом
+            services.AddScoped<TimedActionRepository>();
+            services.AddScoped<TimedActionService>();
 
             // Подписки и оплаты
             services.AddScoped<SubscriptionService>();
@@ -117,6 +125,7 @@ namespace CoreBotEngine
             services.AddHostedService<VkLongPollService>();
             services.AddHostedService<SubscriptionExpireWorker>();
             services.AddHostedService<PaymentPollingWorker>();
+            services.AddHostedService<TimedActionWorker>();
             services.AddHostedService<BotSeedService>();
 
             Log.Information("[BotEngine] payments: test {Test}, tinkoff {Tinkoff}",

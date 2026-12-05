@@ -1,5 +1,6 @@
 using CoreBotEngine.Data.Models;
 using CoreBotEngine.Saves;
+using CoreBotEngine.TimedActions;
 using Winscore;
 using Winscore.Services.SiteSettings;
 
@@ -25,6 +26,7 @@ namespace CoreBotEngine.Data
         public DbSet<SettingsModel> bot_settings { get; set; } = null!;
         public DbSet<BotEventModel> bot_events { get; set; } = null!;
         public DbSet<PlayerSaveModel> bot_player_saves { get; set; } = null!;
+        public DbSet<TimedActionModel> bot_timed_actions { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
