@@ -119,7 +119,7 @@ namespace CoreBotEngine.Engine
             var users = scope.ServiceProvider.GetRequiredService<BotUserRepository>();
             var sender = scope.ServiceProvider.GetRequiredService<BotSender>();
 
-            var user = await users.GetAsync(botUserId);
+            var user = await users.GetCachedAsync(botUserId, ct);
             if (user == null || user.IsBlocked) return false;
 
             // Keyboard = null -> клавиатуру у юзера не трогаем
@@ -136,7 +136,7 @@ namespace CoreBotEngine.Engine
             var users = scope.ServiceProvider.GetRequiredService<BotUserRepository>();
             var sender = scope.ServiceProvider.GetRequiredService<BotSender>();
 
-            var user = await users.GetAsync(botUserId);
+            var user = await users.GetCachedAsync(botUserId, ct);
             if (user == null || user.IsBlocked) return false;
 
             return await sender.NotifyAsync(user, text, slot, ct);

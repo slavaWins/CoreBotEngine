@@ -96,6 +96,35 @@ var reward = GetData<ChestOpenResult>();
   начислять в руме результата с флагом в контексте (как `Claimed` в `ChestOpenResult`), чтобы не начислить дважды.
 - Таблица `bot_timed_actions` (переживает рестарт). Настройки — `Bot:TimedActions`. Пример — `GameBotService/Domain/Rooms/ChestRoom.cs`.
 
+## Уровни подписки (`ESubscriptionPlan`)
+
+`None` < `Plan1` < `Plan2` < `Plan3` (выше не будет). Уровень тарифа — поле `Plan` в `Bot:Tariffs`
+(не задан — по порядку тарифов, с предупреждением в логе). Несколько тарифов могут иметь один уровень (месяц/год).
+
+```csharp
+if (AddButton(HasPlan(ESubscriptionPlan.Plan1) ? "🔮 Оракул" : "🔮 Оракул 🔒", "oracle").Is) ...
+if (!HasPlan(ESubscriptionPlan.Plan2)) return await Paywall(ESubscriptionPlan.Plan2); // "🔒 Доступно с тарифа VIP"
+var title = PlanTitle(ESubscriptionPlan.Plan2);                                     // "VIP"
+```
+
+В руме: `Plan`, `HasPlan(min)` (уровень не ниже), `IsPaid` (= `Plan > None`), `Paywall(plan, text?)`, `PlanTitle(plan)`.
+В боте удобно завести алиасы: `Plans.Pro = ESubscriptionPlan.Plan1` (см. `GameBotService/Domain/Plans.cs`).
+
+## Кэш игрока (`Engine/BotPlayerCache`)
+
+Короткий кэш в памяти: строка `bot_users`, активная подписка, JSON сейва. Пока юзер жмёт кнопки, они не грузятся
+из БД на каждое сообщение. `Bot:Cache`: `PlayerSeconds` (120, продлевается при обращении), `MaxSeconds` (600 с загрузки).
+
+- **Сам обновляется** при любом `SaveChanges` через EF (хук в `BotEngineContextBase`): у юзера переносятся изменённые
+  поля, подписка сбрасывается, сейв кладётся новый. Репозитории, `ProfileService`, сейвы, оплаты — ничего делать не надо.
+- **Мимо EF** (SQL, `ExecuteUpdate`, Directus, другой сервис) — сбросить руками:
+  в руме `CleanPlayerCache()` / `CleanPlayerCache(userId)`, в воркерах и контроллерах — инжект `BotPlayerCache`,
+  `Clean(userId)`, `CleanSubscription(userId)`, `CleanAll()`.
+- Подписку в текущем запросе перечитать — `await ReloadSubscriptionAsync()` (идёт мимо кэша).
+- Юзер через кэш: `BotUserRepository.GetCachedAsync(id)` / `FindCachedAsync(messenger, externalId)` — объект
+  прицеплен к контексту, `UpdateAsync` работает как обычно. Кэш отдаёт копии.
+- Кэш на один процесс. Несколько экземпляров бота на одну базу — `Bot__Cache__Enabled=false`.
+
 ## AI: две модели
 
 `Bot:Ai:Model` — основная (`MakeRaw`, `MakeWithFormat`), `Bot:Ai:FastModel` — дешёвая и быстрая для проверок

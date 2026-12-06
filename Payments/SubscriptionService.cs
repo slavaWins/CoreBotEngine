@@ -1,22 +1,39 @@
 using CoreBotEngine.Data.Models;
 using CoreBotEngine.Data.Repositories;
+using CoreBotEngine.Engine;
 
 namespace CoreBotEngine.Payments
 {
-    public class SubscriptionService(SubscriptionRepository subs, IEnumerable<IPaymentProvider> providers)
+    public class SubscriptionService(SubscriptionRepository subs, IEnumerable<IPaymentProvider> providers, BotPlayerCache cache)
     {
         private static bool IsAlive(ESubscriptionStatus s) => s == ESubscriptionStatus.Active || s == ESubscriptionStatus.Canceled;
 
-        /// <summary> Подписка, дающая доступ сейчас (активная или отменённая, но ещё оплаченная) </summary>
-        public Task<SubscriptionModel?> GetActiveAsync(long botUserId, CancellationToken ct = default)
+        /// <summary>
+        /// Подписка, дающая доступ сейчас (активная или отменённая, но ещё оплаченная).
+        /// Через кэш (BotPlayerCache): любое сохранение подписки через EF сбрасывает его само.
+        /// </summary>
+        public async Task<SubscriptionModel?> GetActiveAsync(long botUserId, CancellationToken ct = default)
         {
+            if (cache.TryGetSubscription(botUserId, out var cached)) return cached;
+
+            var version = cache.Version(botUserId);
             var now = DateTime.UtcNow;
-            return subs.GetDbSet().AsNoTracking()
+            var sub = await subs.GetDbSet().AsNoTracking()
                 .Where(x => x.BotUserId == botUserId
                     && (x.Status == ESubscriptionStatus.Active || x.Status == ESubscriptionStatus.Canceled)
                     && x.PaidUntil > now)
                 .OrderByDescending(x => x.PaidUntil)
                 .FirstOrDefaultAsync(ct);
+
+            cache.PutLoadedSubscription(botUserId, sub, version);
+            return sub;
+        }
+
+        /// <summary> То же, но мимо кэша — сразу из БД (после оплаты/отмены) </summary>
+        public Task<SubscriptionModel?> GetActiveFreshAsync(long botUserId, CancellationToken ct = default)
+        {
+            cache.CleanSubscription(botUserId);
+            return GetActiveAsync(botUserId, ct);
         }
 
         private Task<SubscriptionModel?> GetActiveTrackedAsync(long botUserId, CancellationToken ct)

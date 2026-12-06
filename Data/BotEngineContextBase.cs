@@ -1,4 +1,5 @@
 using CoreBotEngine.Data.Models;
+using CoreBotEngine.Engine;
 using CoreBotEngine.Saves;
 using CoreBotEngine.TimedActions;
 using Winscore;
@@ -27,6 +28,23 @@ namespace CoreBotEngine.Data
         public DbSet<BotEventModel> bot_events { get; set; } = null!;
         public DbSet<PlayerSaveModel> bot_player_saves { get; set; } = null!;
         public DbSet<TimedActionModel> bot_timed_actions { get; set; } = null!;
+
+        /// <summary> После сохранения переносим изменения юзеров/подписок/сейвов в BotPlayerCache </summary>
+        public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        {
+            var changes = BotPlayerCache.Current?.Collect(this);
+            var result = base.SaveChanges(acceptAllChangesOnSuccess);
+            changes?.Apply();
+            return result;
+        }
+
+        public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            var changes = BotPlayerCache.Current?.Collect(this);
+            var result = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            changes?.Apply();
+            return result;
+        }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

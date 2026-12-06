@@ -1,4 +1,5 @@
 using CoreBotEngine.Data;
+using CoreBotEngine.Engine;
 using System.Text.Json;
 using Winscore.Contracts;
 using Winscore.Repositories;
@@ -58,7 +59,7 @@ namespace CoreBotEngine.Saves
     /// Если рум упал с ошибкой — изменения не сохраняются.
     /// Вне румов (воркеры, контроллеры): GetAsync, поменять, FlushAsync.
     /// </summary>
-    public class PlayerSaveService(PlayerSaveRepository repository)
+    public class PlayerSaveService(PlayerSaveRepository repository, BotPlayerCache cache)
     {
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -82,7 +83,13 @@ namespace CoreBotEngine.Saves
                         $"Save of user #{botUserId} already loaded as {entry.Save.GetType().Name}, requested {typeof(TSave).Name}");
             }
 
-            var json = await repository.GetJsonAsync(botUserId);
+            // JSON сейва — через кэш (BotPlayerCache), после FlushAsync он обновляется сам
+            if (!cache.TryGetSaveJson(botUserId, out var json))
+            {
+                var version = cache.Version(botUserId);
+                json = await repository.GetJsonAsync(botUserId);
+                cache.PutLoadedSaveJson(botUserId, json, version);
+            }
 
             TSave? save = null;
             if (!string.IsNullOrWhiteSpace(json))

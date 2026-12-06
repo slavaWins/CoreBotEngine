@@ -57,6 +57,12 @@ namespace CoreBotEngine
             services.AddSingleton<RoomRegistry>();
             services.AddSingleton<TariffCatalog>();
 
+            // Короткий кэш игрока (юзер, подписка, сейв). Static — для хука SaveChanges в контексте БД
+            var playerCache = new BotPlayerCache(settings.Cache);
+            BotPlayerCache.Current = playerCache;
+            services.AddSingleton(settings.Cache);
+            services.AddSingleton(playerCache);
+
             // БД: репозитории движка работают через базовый контекст
             services.AddSingleton<IDbContextFactory<BotEngineContextBase>>(sp =>
                 new BotEngineContextFactoryAdapter<TContext>(sp.GetRequiredService<IDbContextFactory<TContext>>()));
@@ -131,6 +137,9 @@ namespace CoreBotEngine
             Log.Information("[BotEngine] payments: test {Test}, tinkoff {Tinkoff}",
                 settings.Payments.TestEnabled ? "on" : "off",
                 settings.Payments.Tinkoff.IsConfigured ? settings.Payments.Tinkoff.Mode : settings.Payments.Tinkoff.Enabled ? "НЕ НАСТРОЕН (нет ключей)" : "off");
+
+            Log.Information("[BotEngine] player cache: {Cache}",
+                settings.Cache.Enabled ? $"on, {settings.Cache.PlayerSeconds} s (max {settings.Cache.MaxSeconds} s)" : "off");
 
             Log.Information("[BotEngine] home room: {Home}, tariffs: {Tariffs}, admins TG: {TgAdmins}, VK: {VkAdmins}, AI: {Ai}",
                 options.HomeRoom.Name,

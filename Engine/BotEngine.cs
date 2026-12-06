@@ -28,7 +28,8 @@ namespace CoreBotEngine.Engine
         MessengerHub hub,
         BotSender sender,
         TimedActionService timedActions,
-        NotifyMessageStore notifyStore)
+        NotifyMessageStore notifyStore,
+        BotPlayerCache playerCache)
     {
         public string HomeRoomName => options.HomeRoom!.Name;
 
@@ -41,6 +42,8 @@ namespace CoreBotEngine.Engine
         internal BotSender Sender => sender;
 
         internal TimedActionService TimedActions => timedActions;
+
+        internal BotPlayerCache PlayerCache => playerCache;
 
         public async Task ProcessAsync(BotIncomingMessage msg, CancellationToken ct)
         {
@@ -118,7 +121,7 @@ namespace CoreBotEngine.Engine
         public async Task<bool> PushRoomAsync(long botUserId, string? roomName, int step, string? notice,
             Func<BotUserModel, bool>? onlyIf = null, CancellationToken ct = default, string? dataJson = null)
         {
-            var user = await users.GetAsync(botUserId);
+            var user = await users.GetCachedAsync(botUserId, ct);
             if (user == null || user.IsBlocked) return false;
             if (onlyIf != null && !onlyIf(user)) return false;
 

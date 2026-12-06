@@ -41,6 +41,9 @@ namespace CoreBotEngine.Configs
         /// <summary> Действия по таймеру: частота и лимит обновлений прогресса </summary>
         public TimedActionsSettings TimedActions { get; set; } = new();
 
+        /// <summary> Короткий кэш данных игрока в памяти (юзер, подписка, сейв) </summary>
+        public CoreBotEngine.Engine.BotCacheSettings Cache { get; set; } = new();
+
         /// <summary> Куда класть собранные картинки (ImageComposer). Пусто — {папка приложения}/Cache/Composed </summary>
         public string ImageCacheDir { get; set; } = "";
 

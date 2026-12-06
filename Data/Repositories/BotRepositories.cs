@@ -1,4 +1,5 @@
 using CoreBotEngine.Data.Models;
+using CoreBotEngine.Engine;
 using CoreBotEngine.Messengers;
 using Winscore.Repositories;
 using Winscore.Services.SiteSettings;
@@ -6,9 +7,56 @@ using Winscore.Services.SiteSettings;
 namespace CoreBotEngine.Data.Repositories
 {
 
-    public class BotUserRepository(IDbContextFactory<BotEngineContextBase> contextFactory)
+    public class BotUserRepository(IDbContextFactory<BotEngineContextBase> contextFactory, BotPlayerCache cache)
         : BaseRepositoryDi<BotEngineContextBase, BotUserModel>(contextFactory)
     {
+        /// <summary>
+        /// Юзер по id через кэш (BotPlayerCache). Объект отслеживается контекстом этого репозитория,
+        /// так что UpdateAsync работает как обычно.
+        /// </summary>
+        public async Task<BotUserModel?> GetCachedAsync(long id, CancellationToken ct = default)
+        {
+            var hit = FromCache(id);
+            if (hit != null) return hit;
+
+            var version = cache.Version(id);
+            var user = await GetDbSet().FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (user != null) cache.PutLoadedUser(user, version);
+            return user;
+        }
+
+        /// <summary> Юзер по мессенджеру и id в нём — через кэш </summary>
+        public async Task<BotUserModel?> FindCachedAsync(EMessenger messenger, string externalId, CancellationToken ct = default)
+        {
+            long? version = null;
+            if (cache.TryGetUserId(messenger, externalId, out var id))
+            {
+                var hit = FromCache(id);
+                if (hit != null) return hit;
+                version = cache.Version(id);
+            }
+
+            var user = await FindAsync(messenger, externalId, ct);
+
+            // id не знали до запроса — версию берём сразу после чтения
+            if (user != null) cache.PutLoadedUser(user, version ?? cache.Version(user.Id));
+            return user;
+        }
+
+        /// <summary> Уже отслеживается в этом контексте — его, иначе копия из кэша, прицепленная к контексту </summary>
+        private BotUserModel? FromCache(long id)
+        {
+            var ctx = GetDbContext();
+
+            var tracked = ctx.ChangeTracker.Entries<BotUserModel>().FirstOrDefault(e => e.Entity.Id == id);
+            if (tracked != null) return tracked.Entity;
+
+            if (!cache.TryGetUser(id, out var user)) return null;
+
+            ctx.Attach(user); // Unchanged: при сохранении уйдут только изменённые поля
+            return user;
+        }
+
         public Task<BotUserModel?> FindAsync(EMessenger messenger, string externalId, CancellationToken ct = default)
             => GetDbSet().FirstOrDefaultAsync(x => x.Messenger == messenger && x.ExternalId == externalId, ct);
 
@@ -23,7 +71,7 @@ namespace CoreBotEngine.Data.Repositories
         public async Task<(BotUserModel User, bool IsNew)> FindOrCreateAsync(
             BotIncomingMessage msg, IMessengerClient client, string homeRoom, CancellationToken ct = default)
         {
-            var user = await FindAsync(msg.Messenger, msg.UserId, ct);
+            var user = await FindCachedAsync(msg.Messenger, msg.UserId, ct);
 
             if (user != null)
             {

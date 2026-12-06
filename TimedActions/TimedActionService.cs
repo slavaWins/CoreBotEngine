@@ -193,7 +193,7 @@ namespace CoreBotEngine.TimedActions
 
         private async Task AutoUpdateAsync(TimedActionModel action, CancellationToken ct)
         {
-            var user = await users.GetAsync(action.BotUserId);
+            var user = await users.GetCachedAsync(action.BotUserId);
             if (user == null || user.IsBlocked)
             {
                 await repository.TryChangeStatusAsync(action.Id, ETimedActionStatus.Active, ETimedActionStatus.Cancelled, ct);
@@ -214,7 +214,7 @@ namespace CoreBotEngine.TimedActions
             if (!await repository.TryChangeStatusAsync(action.Id, ETimedActionStatus.Active, ETimedActionStatus.Ready, ct)) return;
             action.Status = ETimedActionStatus.Ready;
 
-            var user = await users.GetAsync(action.BotUserId);
+            var user = await users.GetCachedAsync(action.BotUserId);
             if (user == null || user.IsBlocked) return;
 
             var slot = NotifySlots.TimedAction(action.Id);

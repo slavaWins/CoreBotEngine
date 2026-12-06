@@ -25,6 +25,9 @@ namespace CoreBotEngine.Engine
         /// <summary> Активная подписка (оплачена и не истекла). null — бесплатный тариф </summary>
         public SubscriptionModel? Subscription { get; set; }
 
+        /// <summary> Уровень подписки (по тарифу активной подписки). None — бесплатный </summary>
+        public ESubscriptionPlan Plan => Tariffs.PlanOf(Subscription?.TariffKey);
+
         /// <summary> Уведомления, которые добавятся сверху ответа (SetRoom/SetStep/GoHome с notice) </summary>
         public List<string> Notices { get; } = new();
 

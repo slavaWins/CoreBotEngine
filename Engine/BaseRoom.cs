@@ -52,21 +52,34 @@ namespace CoreBotEngine.Engine
         /// <summary> Активная подписка или null </summary>
         protected SubscriptionModel? Subscription => Session.Subscription;
 
-        /// <summary> Оплачен ли любой платный тариф </summary>
-        protected bool IsPaid => Session.Subscription != null;
+        /// <summary> Уровень подписки: None, Plan1, Plan2, Plan3 </summary>
+        protected ESubscriptionPlan Plan => Session.Plan;
+
+        /// <summary>
+        /// Подписка не ниже уровня: HasPlan(ESubscriptionPlan.Plan2) — true для Plan2 и Plan3.
+        ///     if (!HasPlan(ESubscriptionPlan.Plan2)) return await Paywall(ESubscriptionPlan.Plan2);
+        /// </summary>
+        protected bool HasPlan(ESubscriptionPlan min) => Session.Plan >= min;
+
+        /// <summary> Оплачен ли любой платный тариф (Plan &gt; None) </summary>
+        protected bool IsPaid => Session.Plan > ESubscriptionPlan.None;
 
         /// <summary> Ключ текущего тарифа, "free" если не оплачено </summary>
         protected string TariffKey => Session.Subscription?.TariffKey ?? TariffCatalog.FreeKey;
 
         protected string TariffTitle => Session.Tariffs.Title(TariffKey);
 
-        /// <summary> HasTariff("pro", "vip") — у юзера один из этих тарифов </summary>
+        /// <summary> Название уровня для текстов: PlanTitle(ESubscriptionPlan.Plan2) -> "VIP" </summary>
+        protected string PlanTitle(ESubscriptionPlan plan) => Session.Tariffs.Title(plan);
+
+        /// <summary> HasTariff("pro", "vip") — у юзера один из этих тарифов. Для уровней лучше HasPlan </summary>
         protected bool HasTariff(params string[] keys) =>
             keys.Any(k => string.Equals(k, TariffKey, StringComparison.OrdinalIgnoreCase));
 
+        /// <summary> Перечитать подписку из БД, мимо кэша (после оплаты/отмены) </summary>
         protected async Task ReloadSubscriptionAsync()
         {
-            Session.Subscription = await Session.Engine.Subscriptions.GetActiveAsync(User.Id, Ct);
+            Session.Subscription = await Session.Engine.Subscriptions.GetActiveFreshAsync(User.Id, Ct);
         }
 
         /// <summary>
@@ -83,6 +96,32 @@ namespace CoreBotEngine.Engine
             AddButton("🏠 На главную", BotActions.Home);
             return Response;
         }
+
+        /// <summary>
+        /// Paywall для уровня: без текста напишет "🔒 Доступно с тарифа VIP".
+        ///     if (!HasPlan(ESubscriptionPlan.Plan2)) return await Paywall(ESubscriptionPlan.Plan2);
+        /// </summary>
+        protected Task<BotResponse> Paywall(ESubscriptionPlan required, string? text = null)
+        {
+            var title = PlanTitle(required);
+            var higher = Session.Tariffs.All.Any(x => x.Plan > required);
+            return Paywall(text ?? $"🔒 Доступно с тарифа {title}{(higher ? " и выше" : "")}.");
+        }
+
+        #endregion
+
+        #region Кэш игрока
+
+        /// <summary>
+        /// Сбросить кэш текущего игрока (юзер, подписка, сейв) — следующее сообщение загрузит всё из БД.
+        /// Нужно, если данные игрока поменяли мимо EF: SQL, ExecuteUpdate, Directus, другой сервис.
+        /// Изменения через репозитории/сейвы попадают в кэш сами — там вызывать не надо.
+        /// Текущий запрос не перечитывается: подписку — ReloadSubscriptionAsync().
+        /// </summary>
+        protected void CleanPlayerCache() => Session.Engine.PlayerCache.Clean(User.Id);
+
+        /// <summary> Сбросить кэш другого игрока (bot_users.id) </summary>
+        protected void CleanPlayerCache(long botUserId) => Session.Engine.PlayerCache.Clean(botUserId);
 
         #endregion
 
