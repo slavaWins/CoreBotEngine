@@ -41,15 +41,34 @@ namespace CoreBotEngine.Engine
         /// <summary> Ответ рума. Если рум пометил ответ Response.AsNotify(slot) — запомним его как notify-сообщение </summary>
         public async Task<bool> SendAsync(BotUserModel user, BotResponse response, CancellationToken ct = default)
         {
-            var (ok, messageId) = await SendCoreAsync(user, response.ToOutgoing(), ct);
+            var message = response.ToOutgoing();
+            message.InlineKeyboard = UsesInlineKeyboard(user, response);
+
+            var (ok, messageId) = await SendCoreAsync(user, message, ct);
 
             if (ok && response.NotifySlot != null)
             {
-                if (messageId != null) notifyStore.Remember(user.Id, response.NotifySlot, messageId);
-                else notifyStore.Forget(user.Id, response.NotifySlot);
+                if (messageId != null) await notifyStore.RememberAsync(user.Id, response.NotifySlot, messageId, message.InlineKeyboard ? message.Keyboard : null);
+                else await notifyStore.ForgetAsync(user.Id, response.NotifySlot);
             }
 
             return ok;
+        }
+
+        /// <summary>
+        /// Notify-ответ в ТГ уходит с inline-кнопками: сообщение с reply-клавиатурой ТГ редактировать не даёт.
+        /// Нижняя клавиатура при этом остаётся прежней (её кнопки продолжают работать — см. BotEngine.KeyboardMapFor).
+        /// Кнопки с action длиннее 64 байт inline не бывают — тогда обычная клавиатура (сообщение не будет правиться).
+        /// </summary>
+        public static bool UsesInlineKeyboard(BotUserModel user, BotResponse response)
+        {
+            if (user.Messenger != EMessenger.Telegram || response.NotifySlot == null || response.ButtonsCount == 0) return false;
+
+            var kb = response.ToOutgoing().Keyboard!;
+            if (CoreBotEngine.Messengers.Telegram.TelegramClient.CanBeInline(kb)) return true;
+
+            Log.Warning("[Sender] notify slot {Slot}: action longer than 64 bytes, sent with reply keyboard (Telegram won't edit it)", response.NotifySlot);
+            return false;
         }
 
         public async Task<bool> SendAsync(BotUserModel user, BotOutgoingMessage message, CancellationToken ct = default)
@@ -65,12 +84,12 @@ namespace CoreBotEngine.Engine
             var client = hub.Get(user.Messenger);
             if (!client.IsEnabled) return false;
 
-            var last = notifyStore.GetEditable(user.Id, slot);
+            var last = await notifyStore.GetEditableAsync(user.Id, slot);
             if (last != null)
             {
                 try
                 {
-                    if (await client.EditTextAsync(user.ChatId, last.MessageId, text, ct)) return true;
+                    if (await client.EditTextAsync(user.ChatId, last.MessageId, text, ct, last.InlineKeyboard)) return true;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -80,8 +99,8 @@ namespace CoreBotEngine.Engine
 
             var (ok, messageId) = await SendCoreAsync(user, new BotOutgoingMessage { Text = text }, ct);
 
-            if (ok && messageId != null) notifyStore.Remember(user.Id, slot, messageId);
-            else notifyStore.Forget(user.Id, slot);
+            if (ok && messageId != null) await notifyStore.RememberAsync(user.Id, slot, messageId);
+            else await notifyStore.ForgetAsync(user.Id, slot);
 
             return ok;
         }
@@ -93,18 +112,29 @@ namespace CoreBotEngine.Engine
         /// Только правка последнего notify-сообщения в слоте — новое НЕ отправляется. Для таймеров, которые
         /// обновляются сами: если сообщение уехало вверх (Bot:Notify:EditMaxMessagesAfter), старше 23 ч или не
         /// редактируется — вернёт false и ничего не пришлёт (не спамим). Возраст EditMaxAgeMinutes не учитывается.
+        /// inlineKeyboard — заменить inline-кнопки сообщения (ТГ, только если оно ушло с inline-кнопками), null — оставить как есть.
         /// </summary>
-        public async Task<bool> TryEditNotifyAsync(BotUserModel user, string text, string slot = NotifySlots.Main, CancellationToken ct = default)
+        public async Task<bool> TryEditNotifyAsync(BotUserModel user, string text, string slot = NotifySlots.Main, CancellationToken ct = default,
+            BotKeyboard? inlineKeyboard = null)
         {
             var client = hub.Get(user.Messenger);
             if (!client.IsEnabled) return false;
 
-            var last = notifyStore.GetForSilentEdit(user.Id, slot, SilentEditMaxAge);
+            var last = await notifyStore.GetForSilentEditAsync(user.Id, slot, SilentEditMaxAge);
             if (last == null) return false;
+
+            // кнопки меняем только у inline-сообщения (у reply-клавиатуры ТГ правку всё равно не даст)
+            var replaceKeyboard = inlineKeyboard is { IsEmpty: false } && last.InlineKeyboard != null
+                && CoreBotEngine.Messengers.Telegram.TelegramClient.CanBeInline(inlineKeyboard);
+            var keyboard = replaceKeyboard ? inlineKeyboard : last.InlineKeyboard;
 
             try
             {
-                if (await client.EditTextAsync(user.ChatId, last.MessageId, text, ct)) return true;
+                if (await client.EditTextAsync(user.ChatId, last.MessageId, text, ct, keyboard))
+                {
+                    if (replaceKeyboard) await notifyStore.SetKeyboardAsync(user.Id, slot, keyboard);
+                    return true;
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -112,7 +142,7 @@ namespace CoreBotEngine.Engine
             }
 
             // не редактируется — больше не пытаемся, пока рум не пришлёт новое
-            notifyStore.Forget(user.Id, slot);
+            await notifyStore.ForgetAsync(user.Id, slot);
             return false;
         }
 
@@ -176,7 +206,8 @@ namespace CoreBotEngine.Engine
         /// Тихая правка notify-сообщения вне диалога: только редактирование, новое не шлётся
         /// (см. BotSender.TryEditNotifyAsync). Для таймеров, которые обновляются сами.
         /// </summary>
-        public async Task<bool> TryEditNotifyAsync(long botUserId, string text, string slot = NotifySlots.Main, CancellationToken ct = default)
+        public async Task<bool> TryEditNotifyAsync(long botUserId, string text, string slot = NotifySlots.Main, CancellationToken ct = default,
+            BotKeyboard? inlineKeyboard = null)
         {
             using var scope = scopeFactory.CreateScope();
             var users = scope.ServiceProvider.GetRequiredService<BotUserRepository>();
@@ -185,7 +216,7 @@ namespace CoreBotEngine.Engine
             var user = await users.GetCachedAsync(botUserId, ct);
             if (user == null || user.IsBlocked) return false;
 
-            return await sender.TryEditNotifyAsync(user, text, slot, ct);
+            return await sender.TryEditNotifyAsync(user, text, slot, ct, inlineKeyboard);
         }
 
         /// <summary>

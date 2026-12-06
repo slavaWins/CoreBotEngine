@@ -310,13 +310,19 @@ namespace CoreBotEngine.Engine
 
         /// <summary>
         /// Открыть "🕐 Сколько у вас сейчас времени?". После выбора (или "Назад") игрок вернётся сюда же — тот же рум, шаг и контекст.
-        ///   if (AddButton("🕐 Моё время", "time").Is) return await OpenLocalTime();
+        ///   if (AddButton("🕐 Часовой пояс", "time").Is) return await OpenLocalTime();
         /// </summary>
-        protected Task<BotResponse> OpenLocalTime(string? notice = null)
+        protected Task<BotResponse> OpenLocalTime(string? notice = null) => OpenLocalTime(Step, notice);
+
+        /// <summary>
+        /// То же, но вернуться на другой шаг этого рума (например, онбординг: спросили время -> следующий шаг).
+        ///   return await OpenLocalTime((int)OnboardingSteps.explain, "Подскажи, сколько у тебя времени");
+        /// </summary>
+        protected Task<BotResponse> OpenLocalTime(int returnStep, string? notice = null)
             => SetRoom(nameof(LocalTimeRoom), 0, new LocalTimeRoomData
             {
                 ReturnRoom = User.Room,
-                ReturnStep = Step,
+                ReturnStep = returnStep,
                 ReturnDataJson = User.RoomDataJson,
             }, notice);
 

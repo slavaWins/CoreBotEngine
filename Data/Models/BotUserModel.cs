@@ -62,13 +62,16 @@ namespace CoreBotEngine.Data.Models
 
         /// <summary>
         /// Сдвиг локального времени игрока от UTC в минутах (420 = GMT+7). null — не указывал, берём время бота (Bot:UtcOffsetHours).
-        /// Выбирается в LocalTimeRoom ("🕐 Моё время"), в коде — BotTime.ToLocal(utc, user.UtcOffsetMinutes)
+        /// Выбирается в LocalTimeRoom ("🕐 Часовой пояс"), в коде — BotTime.ToLocal(utc, user.UtcOffsetMinutes)
         /// </summary>
         public int? UtcOffsetMinutes { get; set; }
 
         public bool IsBlocked { get; set; }
 
         public DateTime? LastActivityAt { get; set; }
+
+        /// <summary> Когда отправили напоминание о боте (BotReminderWorker). Раньше LastActivityAt — можно напомнить снова </summary>
+        public DateTime? ReminderSentAt { get; set; }
 
         public DateTime? CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }

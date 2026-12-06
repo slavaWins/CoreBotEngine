@@ -106,7 +106,7 @@ namespace CoreBotEngine.Messengers.Vk
         /// messages.edit напрямую через HTTP (как saveMessagesPhoto). ВК даёт редактировать сообщения не старше 24 ч.
         /// Клавиатуру не передаём — обычная клавиатура ВК висит на диалоге и не меняется.
         /// </summary>
-        public async Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default)
+        public async Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default, BotKeyboard? inlineKeyboard = null)
         {
             if (!long.TryParse(messageId, out var id) || id <= 0) return false;
 

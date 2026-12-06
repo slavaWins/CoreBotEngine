@@ -43,8 +43,8 @@ namespace CoreBotEngine.Rooms
             if (localTime.ShowInAccount)
             {
                 text += HasLocalTime
-                    ? $"\n🕐 Время: {BotTime.FormatTime(UserNow)} ({BotTime.FormatOffset(UserOffsetMinutes)})"
-                    : "\n🕐 Время: не указано";
+                    ? $"\n🕐 Часовой пояс: {BotTime.FormatOffset(UserOffsetMinutes)} (сейчас {BotTime.FormatTime(UserNow)})"
+                    : "\n🕐 Часовой пояс: не указан";
             }
 
             if (profile.CanChangePublicName)
@@ -68,7 +68,7 @@ namespace CoreBotEngine.Rooms
                     : await Refresh($"⏳ Логин можно менять {s.LoginChangesPerDay} р. в сутки — на сегодня всё.");
             }
 
-            if (localTime.ShowInAccount && AddButton("🕐 Моё время", "time").Is) return await OpenLocalTime();
+            if (localTime.ShowInAccount && AddButton("🕐 Часовой пояс", "time").Is) return await OpenLocalTime();
 
             AddLine();
             if (AddButton("🏠 На главную", BotActions.Home).Is) return await GoHome();

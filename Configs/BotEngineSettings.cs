@@ -41,6 +41,9 @@ namespace CoreBotEngine.Configs
         /// <summary> Действия по таймеру: частота и лимит обновлений прогресса </summary>
         public TimedActionsSettings TimedActions { get; set; } = new();
 
+        /// <summary> Напоминание о боте тем, кто давно не заходил </summary>
+        public ReminderSettings Reminder { get; set; } = new();
+
         /// <summary> Выбор локального времени игрока (LocalTimeRoom) </summary>
         public LocalTimeSettings LocalTime { get; set; } = new();
 
@@ -109,6 +112,26 @@ namespace CoreBotEngine.Configs
         public TinkoffSettings Tinkoff { get; set; } = new();
     }
 
+    /// <summary>
+    /// Секция Bot:Reminder — одно напоминание о боте, если юзер не заходил InactiveMinutes.
+    /// Шлётся один раз за период неактивности: зашёл в бота и снова пропал — напомним снова.
+    /// </summary>
+    public class ReminderSettings
+    {
+        public bool Enabled { get; set; } = true;
+
+        /// <summary> Сколько минут без активности до напоминания. 5760 = 4 дня </summary>
+        public int InactiveMinutes { get; set; } = 5760;
+
+        /// <summary> Текст. Env: Bot__Reminder__Text ("\n" — перенос строки). Пусто — не шлём </summary>
+        public string Text { get; set; } = "👋 Давно не виделись! Загляни в бота: /start";
+
+        /// <summary> Как часто искать, кому напомнить, секунд </summary>
+        public int CheckIntervalSeconds { get; set; } = 300;
+
+        public bool IsActive => Enabled && InactiveMinutes > 0 && !string.IsNullOrWhiteSpace(Text);
+    }
+
     /// <summary> Секция Bot:LocalTime — экран "🕐 Сколько у вас сейчас времени?" (LocalTimeRoom) </summary>
     public class LocalTimeSettings
     {
@@ -121,7 +144,7 @@ namespace CoreBotEngine.Configs
         /// <summary> Кнопок времени в ряду </summary>
         public int ButtonsInRow { get; set; } = 4;
 
-        /// <summary> Кнопка "🕐 Моё время" в "⚙️ Аккаунт" </summary>
+        /// <summary> Кнопка "🕐 Часовой пояс" в "⚙️ Аккаунт" </summary>
         public bool ShowInAccount { get; set; } = true;
 
         public static readonly int[] RussiaOffsetsHours = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];

@@ -53,6 +53,7 @@ namespace CoreBotEngine
             services.AddSingleton(settings.Profile);
             services.AddSingleton(settings.Notify);
             services.AddSingleton(settings.TimedActions);
+            services.AddSingleton(settings.Reminder);
             services.AddSingleton(settings.LocalTime);
             services.AddSingleton(options);
             services.AddSingleton<RoomRegistry>();
@@ -76,6 +77,7 @@ namespace CoreBotEngine
             services.AddScoped<BotEventRepository>();
             services.AddScoped<PlayerSaveRepository>();
             services.AddScoped<PlayerSaveService>();
+            services.AddScoped<BotNotifyMessageRepository>();
 
             // Транспорты: Telegram.Bot и VkNet
             services.AddHttpClient(); // загрузка файлов в ВК
@@ -134,6 +136,7 @@ namespace CoreBotEngine
             services.AddHostedService<PaymentPollingWorker>();
             services.AddHostedService<TimedActionWorker>();
             services.AddHostedService<BotSeedService>();
+            services.AddHostedService<BotReminderWorker>();
 
             Log.Information("[BotEngine] payments: test {Test}, tinkoff {Tinkoff}",
                 settings.Payments.TestEnabled ? "on" : "off",
@@ -156,6 +159,14 @@ namespace CoreBotEngine
             where TProvider : class, IPaymentProvider
         {
             services.AddScoped<IPaymentProvider, TProvider>();
+            return services;
+        }
+
+        /// <summary> Фильтр напоминаний о боте: кому из неактивных можно напомнить (Bot:Reminder) </summary>
+        public static IServiceCollection AddReminderFilter<TFilter>(this IServiceCollection services)
+            where TFilter : class, IBotReminderFilter
+        {
+            services.AddScoped<IBotReminderFilter, TFilter>();
             return services;
         }
 

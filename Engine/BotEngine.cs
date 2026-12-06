@@ -55,6 +55,9 @@ namespace CoreBotEngine.Engine
             // сообщение юзера тоже "сдвигает" notify-сообщения вверх
             notifyStore.OnChatMessage(user.Id);
 
+            // рум, который нарисовал последний экран (его нижняя клавиатура сейчас у юзера) — для KeyboardMapFor
+            var (prevRoom, prevStep) = (user.Room, user.RoomStep);
+
             var request = new BotRequest
             {
                 Message = msg,
@@ -106,7 +109,7 @@ namespace CoreBotEngine.Engine
 
             FinalizeResponse(session, response);
 
-            user.LastKeyboardJson = response.BuildKeyboardMapJson();
+            user.LastKeyboardJson = KeyboardMapFor(user, response, prevRoom, prevStep);
             user.LastActivityAt = DateTime.UtcNow;
             await users.UpdateAsync(user);
 
@@ -125,6 +128,7 @@ namespace CoreBotEngine.Engine
             if (user == null || user.IsBlocked) return false;
             if (onlyIf != null && !onlyIf(user)) return false;
 
+            var (prevRoom, prevStep) = (user.Room, user.RoomStep);
             var client = hub.Get(user.Messenger);
             var request = new BotRequest
             {
@@ -159,7 +163,7 @@ namespace CoreBotEngine.Engine
 
             FinalizeResponse(session, response);
 
-            user.LastKeyboardJson = response.BuildKeyboardMapJson();
+            user.LastKeyboardJson = KeyboardMapFor(user, response, prevRoom, prevStep);
             await users.UpdateAsync(user);
 
             return await sender.SendAsync(user, response, ct);
@@ -190,6 +194,13 @@ namespace CoreBotEngine.Engine
             var map = BotResponse.ParseKeyboardMap(user.LastKeyboardJson);
             if (text.Length > 0 && map.TryGetValue(text, out var action))
             {
+                // кнопка нижней клавиатуры, оставшейся от другого рума (сейчас на экране inline-сообщение) — вернём в тот рум
+                if (TryUnpin(action, out var room, out var step, out var pinnedAction))
+                {
+                    SetRoomState(user, room, step, null);
+                    action = pinnedAction;
+                }
+
                 request.Action = action;
                 return;
             }
@@ -311,6 +322,38 @@ namespace CoreBotEngine.Engine
 
             s.Request.Action = "";
             s.Request.Text = "";
+        }
+
+        private const string PinnedPrefix = "@@";
+
+        /// <summary>
+        /// Карта "текст кнопки -> action" для ТГ. Если ответ уходит inline-кнопками (notify в ТГ), нижняя reply-клавиатура
+        /// у юзера остаётся от прошлого экрана — её кнопки оставляем в карте, привязав к руму, который её нарисовал
+        /// ("@@HomeRoom:0|stats"): нажмут — вернёмся в тот рум с этим action. Inline-нажатия приходят callback'ом, карта им не нужна.
+        /// </summary>
+        private static string KeyboardMapFor(BotUserModel user, BotResponse response, string prevRoom, int prevStep)
+        {
+            if (!BotSender.UsesInlineKeyboard(user, response)) return response.BuildKeyboardMapJson();
+
+            var pinned = BotResponse.ParseKeyboardMap(user.LastKeyboardJson).ToDictionary(
+                x => x.Key,
+                x => x.Value.StartsWith(PinnedPrefix, StringComparison.Ordinal) ? x.Value : $"{PinnedPrefix}{prevRoom}:{prevStep}|{x.Value}");
+
+            return System.Text.Json.JsonSerializer.Serialize(pinned);
+        }
+
+        private static bool TryUnpin(string value, out string room, out int step, out string action)
+        {
+            room = ""; step = 0; action = value;
+            if (!value.StartsWith(PinnedPrefix, StringComparison.Ordinal)) return false;
+
+            var bar = value.IndexOf('|');
+            var colon = value.LastIndexOf(':', bar < 0 ? value.Length - 1 : bar);
+            if (bar < 0 || colon < PinnedPrefix.Length || !int.TryParse(value[(colon + 1)..bar], out step)) return false;
+
+            room = value[PinnedPrefix.Length..colon];
+            action = value[(bar + 1)..];
+            return room.Length > 0;
         }
 
         private static void SetRoomState(BotUserModel user, string room, int step, string? dataJson)

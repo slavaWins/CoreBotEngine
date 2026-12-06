@@ -64,6 +64,33 @@ namespace CoreBotEngine.Commons
             return abs % 60 == 0 ? $"GMT{sign}{abs / 60}" : $"GMT{sign}{abs / 60}:{abs % 60:00}";
         }
 
+        private static readonly Regex HourRegex = new(
+            @"^\s*(\d{1,2})(?:\s*(?:ч|час|часа|часов|h)\.?)?(?:\s*[:.]\s*(\d{2}))?\s*$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Игрок написал, который у него час: "14", "9", "14 ч", "14 часов" (и "14:05" — минуты не важны) -> 0..23.
+        /// null — не похоже на час ("абв", "25", "14:99", "1405").
+        /// </summary>
+        public static int? ParseHour(string? text)
+        {
+            var m = HourRegex.Match(text ?? "");
+            if (!m.Success) return null;
+
+            var hour = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            if (hour > 23) return null;
+            if (m.Groups[2].Success && int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) > 59) return null;
+
+            return hour;
+        }
+
+        /// <summary> Сдвиг от UTC по часу на часах игрока (минуты — как в UTC, т.е. целые пояса). null — не час </summary>
+        public static int? OffsetFromLocalHour(string? text, DateTime? utcNow = null)
+        {
+            var hour = ParseHour(text);
+            return hour == null ? null : OffsetFromLocalTime(hour.Value.ToString(CultureInfo.InvariantCulture), utcNow);
+        }
+
         private static readonly Regex TimeRegex = new(@"^\s*(\d{1,2})(?:\s*[:.\-\s]\s*(\d{2}))?\s*$", RegexOptions.Compiled);
 
         /// <summary>

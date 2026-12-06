@@ -62,9 +62,14 @@ namespace CoreBotEngine.Messengers.Telegram
 
             ReplyMarkup? markup = null;
 
+            if (message.InlineKeyboard && message.Keyboard is { IsEmpty: false } ikb)
+            {
+                // inline-кнопки под сообщением: нажатие приходит callback'ом с action (Command), сообщение можно править
+                markup = BuildInline(ikb);
+            }
             // Обычная (reply) клавиатура: юзер жмёт кнопку -> приходит её текст,
             // движок по LastKeyboardJson превращает текст в action
-            if (message.Keyboard is { IsEmpty: false } kb)
+            else if (message.Keyboard is { IsEmpty: false } kb)
             {
                 markup = new ReplyKeyboardMarkup(
                     kb.Rows
@@ -80,13 +85,27 @@ namespace CoreBotEngine.Messengers.Telegram
             return sent.Id.ToString();
         }
 
-        public async Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default)
+        /// <summary> callback_data в ТГ — не больше 64 байт </summary>
+        public const int MaxCallbackDataBytes = 64;
+
+        public static bool CanBeInline(BotKeyboard kb) =>
+            kb.Rows.SelectMany(r => r).All(b => !string.IsNullOrEmpty(b.Command)
+                && System.Text.Encoding.UTF8.GetByteCount(b.Command) <= MaxCallbackDataBytes);
+
+        private static InlineKeyboardMarkup BuildInline(BotKeyboard kb) => new(
+            kb.Rows
+                .Where(r => r.Count > 0)
+                .Select(r => r.Select(b => InlineKeyboardButton.WithCallbackData(b.Text, b.Command))));
+
+        public async Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default, BotKeyboard? inlineKeyboard = null)
         {
             if (!int.TryParse(messageId, out var id)) return false;
 
             try
             {
-                await Bot.EditMessageText(new ChatId(long.Parse(chatId)), id, MessengerTextHelper.Cut(text), cancellationToken: ct);
+                // inline-кнопки передаём заново — иначе ТГ их уберёт
+                var markup = inlineKeyboard is { IsEmpty: false } kb ? BuildInline(kb) : null;
+                await Bot.EditMessageText(new ChatId(long.Parse(chatId)), id, MessengerTextHelper.Cut(text), replyMarkup: markup, cancellationToken: ct);
                 return true;
             }
             catch (ApiRequestException ex) when (ex.Message.Contains("not modified", StringComparison.OrdinalIgnoreCase))

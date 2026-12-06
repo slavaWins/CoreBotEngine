@@ -54,6 +54,13 @@ namespace CoreBotEngine.Messengers
         /// <summary> null — клавиатуру не трогаем (для уведомлений) </summary>
         public BotKeyboard? Keyboard { get; set; }
 
+        /// <summary>
+        /// ТГ: клавиатура inline-кнопками под сообщением (нажатие = callback с action), а не нижней reply-клавиатурой.
+        /// Так делаются notify-сообщения: сообщение с reply-клавиатурой ТГ редактировать не даёт ("message can't be edited").
+        /// ВК игнорирует. Ставит BotSender (см. BotSender.UsesInlineKeyboard)
+        /// </summary>
+        public bool InlineKeyboard { get; set; }
+
         /// <summary> Картинки и голосовые. Уходят перед текстом (в ВК — вложениями в то же сообщение) </summary>
         public List<BotMedia> Media { get; set; } = new();
     }
@@ -98,10 +105,11 @@ namespace CoreBotEngine.Messengers
         Task<string?> SendAsync(string chatId, BotOutgoingMessage message, CancellationToken ct = default);
 
         /// <summary>
-        /// Заменить текст уже отправленного сообщения бота. Клавиатуру не трогает.
+        /// Заменить текст уже отправленного сообщения бота.
         /// false — отредактировать нельзя (удалено, слишком старое, не найдено) — тогда шлите новое.
+        /// inlineKeyboard — ТГ: inline-кнопки сообщения (без них при правке они пропадут). ВК игнорирует.
         /// </summary>
-        Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default);
+        Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default, BotKeyboard? inlineKeyboard = null);
 
         /// <summary> Имя юзера, если транспорт не отдаёт его в апдейте (ВК) </summary>
         Task<string?> GetUserNameAsync(string userId, CancellationToken ct = default);

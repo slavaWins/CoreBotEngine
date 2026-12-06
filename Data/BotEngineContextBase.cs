@@ -28,6 +28,7 @@ namespace CoreBotEngine.Data
         public DbSet<BotEventModel> bot_events { get; set; } = null!;
         public DbSet<PlayerSaveModel> bot_player_saves { get; set; } = null!;
         public DbSet<TimedActionModel> bot_timed_actions { get; set; } = null!;
+        public DbSet<BotNotifyMessageModel> bot_notify_messages { get; set; } = null!;
 
         /// <summary> После сохранения переносим изменения юзеров/подписок/сейвов в BotPlayerCache </summary>
         public override int SaveChanges(bool acceptAllChangesOnSuccess)

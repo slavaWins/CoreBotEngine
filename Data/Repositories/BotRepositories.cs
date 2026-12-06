@@ -57,6 +57,23 @@ namespace CoreBotEngine.Data.Repositories
             return user;
         }
 
+        /// <summary> Кому пора напомнить о боте: не заходил с inactiveBefore и после последнего захода ещё не напоминали </summary>
+        public Task<List<BotUserModel>> GetForReminderAsync(DateTime inactiveBefore, int take, CancellationToken ct = default)
+            => GetDbSet().AsNoTracking()
+                .Where(x => !x.IsBlocked
+                    && x.LastActivityAt != null && x.LastActivityAt <= inactiveBefore
+                    && (x.ReminderSentAt == null || x.ReminderSentAt < x.LastActivityAt))
+                .OrderBy(x => x.LastActivityAt)
+                .Take(take)
+                .ToListAsync(ct);
+
+        /// <summary> Отметить напоминание (мимо EF — кэш юзера сбрасываем) </summary>
+        public async Task MarkReminderSentAsync(long id, DateTime at, CancellationToken ct = default)
+        {
+            await GetDbSet().Where(x => x.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.ReminderSentAt, at), ct);
+            cache.Clean(id);
+        }
+
         public Task<BotUserModel?> FindAsync(EMessenger messenger, string externalId, CancellationToken ct = default)
             => GetDbSet().FirstOrDefaultAsync(x => x.Messenger == messenger && x.ExternalId == externalId, ct);
 
@@ -154,6 +171,54 @@ namespace CoreBotEngine.Data.Repositories
                 Log.Warning("[MessageLog] {Err}", ex.Message);
             }
         }
+
+        /// <summary> Сколько сообщений (и юзера, и бота) было в чате после момента — чтобы понять, уехало ли notify вверх </summary>
+        public Task<int> CountAfterAsync(long botUserId, DateTime afterUtc, CancellationToken ct = default)
+            => GetDbSet().AsNoTracking().CountAsync(x => x.BotUserId == botUserId && x.CreatedAt > afterUtc, ct);
+    }
+
+    /// <summary> Notify-сообщения в БД — переживают рестарт (см. NotifyMessageStore) </summary>
+    public class BotNotifyMessageRepository(IDbContextFactory<BotEngineContextBase> contextFactory)
+        : BaseRepositoryDi<BotEngineContextBase, BotNotifyMessageModel>(contextFactory)
+    {
+        public Task<BotNotifyMessageModel?> FindAsync(long botUserId, string slot, CancellationToken ct = default)
+            => GetDbSet().AsNoTracking().FirstOrDefaultAsync(x => x.BotUserId == botUserId && x.Slot == slot, ct);
+
+        public async Task UpsertAsync(long botUserId, string slot, string messageId, DateTime sentAt, string? inlineKeyboardJson, CancellationToken ct = default)
+        {
+            var row = await GetDbSet().FirstOrDefaultAsync(x => x.BotUserId == botUserId && x.Slot == slot, ct);
+            if (row == null)
+            {
+                await CreateAsync(new BotNotifyMessageModel
+                {
+                    BotUserId = botUserId,
+                    Slot = slot,
+                    MessageId = messageId,
+                    SentAt = sentAt,
+                    InlineKeyboardJson = inlineKeyboardJson,
+                });
+            }
+            else
+            {
+                row.MessageId = messageId;
+                row.SentAt = sentAt;
+                row.InlineKeyboardJson = inlineKeyboardJson;
+                await GetDbContext().SaveChangesAsync(ct);
+            }
+
+            GetDbContext().ChangeTracker.Clear();
+        }
+
+        public Task DeleteAsync(long botUserId, string slot, CancellationToken ct = default)
+            => GetDbSet().Where(x => x.BotUserId == botUserId && x.Slot == slot).ExecuteDeleteAsync(ct);
+
+        public Task SetKeyboardAsync(long botUserId, string slot, string? inlineKeyboardJson, CancellationToken ct = default)
+            => GetDbSet().Where(x => x.BotUserId == botUserId && x.Slot == slot)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.InlineKeyboardJson, inlineKeyboardJson), ct);
+
+        /// <summary> Убрать старые записи юзера (правка всё равно уже невозможна: ТГ — 48 ч, ВК — 24 ч) </summary>
+        public Task DeleteOlderAsync(long botUserId, DateTime sentBefore, CancellationToken ct = default)
+            => GetDbSet().Where(x => x.BotUserId == botUserId && x.SentAt < sentBefore).ExecuteDeleteAsync(ct);
     }
 
     public class BotEventRepository(IDbContextFactory<BotEngineContextBase> contextFactory)
