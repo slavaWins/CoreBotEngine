@@ -1,3 +1,5 @@
+using CoreBotEngine.Commons;
+using CoreBotEngine.Configs;
 using CoreBotEngine.Engine;
 using CoreBotEngine.Profile;
 
@@ -14,7 +16,7 @@ namespace CoreBotEngine.Rooms
     /// "⚙️ Аккаунт": публичное имя и логин игрока. Открывается кнопкой из AddCoreMenuButtons или /account.
     /// Что можно менять и сколько раз в сутки — Bot:Profile в appsettings.
     /// </summary>
-    public class AccountRoom(ProfileService profile) : BaseRoomEnum<AccountSteps>
+    public class AccountRoom(ProfileService profile, LocalTimeSettings localTime) : BaseRoomEnum<AccountSteps>
     {
         public override async Task<BotResponse> HandleAsync()
         {
@@ -38,6 +40,13 @@ namespace CoreBotEngine.Rooms
                 text += "\n🔑 Логин: " + (string.IsNullOrEmpty(User.Login) ? "не задан" : "@" + User.Login);
             }
 
+            if (localTime.ShowInAccount)
+            {
+                text += HasLocalTime
+                    ? $"\n🕐 Время: {BotTime.FormatTime(UserNow)} ({BotTime.FormatOffset(UserOffsetMinutes)})"
+                    : "\n🕐 Время: не указано";
+            }
+
             if (profile.CanChangePublicName)
             {
                 text += $"\n\nСмен имени сегодня: осталось {profile.PublicNameChangesLeft(User)} из {s.PublicNameChangesPerDay}";
@@ -58,6 +67,8 @@ namespace CoreBotEngine.Rooms
                     ? await SetStep(AccountSteps.login)
                     : await Refresh($"⏳ Логин можно менять {s.LoginChangesPerDay} р. в сутки — на сегодня всё.");
             }
+
+            if (localTime.ShowInAccount && AddButton("🕐 Моё время", "time").Is) return await OpenLocalTime();
 
             AddLine();
             if (AddButton("🏠 На главную", BotActions.Home).Is) return await GoHome();

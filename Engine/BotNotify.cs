@@ -55,6 +55,21 @@ namespace CoreBotEngine.Engine
             return tooOld || buried ? null : e;
         }
 
+        /// <summary>
+        /// Последнее notify-сообщение в слоте для "тихой" правки (таймер, который обновляется сам):
+        /// возраст EditMaxAgeMinutes не учитывается, только maxAge (ТГ правит до 48 ч, ВК — до 24 ч)
+        /// и сколько сообщений было после него. Уехало вверх или слишком старое — null.
+        /// </summary>
+        public Entry? GetForSilentEdit(long botUserId, string slot, TimeSpan maxAge)
+        {
+            if (!_last.TryGetValue((botUserId, slot), out var e)) return null;
+
+            var tooOld = DateTime.UtcNow - e.SentAt > maxAge;
+            var buried = Counter(botUserId) - e.CounterAtSend > settings.EditMaxMessagesAfter;
+
+            return tooOld || buried ? null : e;
+        }
+
         private long Counter(long botUserId) => _counters.TryGetValue(botUserId, out var v) ? v : 0;
     }
 }

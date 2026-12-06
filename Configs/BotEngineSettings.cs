@@ -41,6 +41,9 @@ namespace CoreBotEngine.Configs
         /// <summary> Действия по таймеру: частота и лимит обновлений прогресса </summary>
         public TimedActionsSettings TimedActions { get; set; } = new();
 
+        /// <summary> Выбор локального времени игрока (LocalTimeRoom) </summary>
+        public LocalTimeSettings LocalTime { get; set; } = new();
+
         /// <summary> Короткий кэш данных игрока в памяти (юзер, подписка, сейв) </summary>
         public CoreBotEngine.Engine.BotCacheSettings Cache { get; set; } = new();
 
@@ -104,5 +107,32 @@ namespace CoreBotEngine.Configs
 
         /// <summary> Эквайринг Т-Банка (demo / prod) </summary>
         public TinkoffSettings Tinkoff { get; set; } = new();
+    }
+
+    /// <summary> Секция Bot:LocalTime — экран "🕐 Сколько у вас сейчас времени?" (LocalTimeRoom) </summary>
+    public class LocalTimeSettings
+    {
+        /// <summary>
+        /// Пояса на первом экране, часы от UTC. Пусто — России: 2 (Калининград) … 12 (Камчатка).
+        /// Остальные пояса мира — на шаге "🌍 Другое время"
+        /// </summary>
+        public List<int> MainOffsetsHours { get; set; } = new();
+
+        /// <summary> Кнопок времени в ряду </summary>
+        public int ButtonsInRow { get; set; } = 4;
+
+        /// <summary> Кнопка "🕐 Моё время" в "⚙️ Аккаунт" </summary>
+        public bool ShowInAccount { get; set; } = true;
+
+        public static readonly int[] RussiaOffsetsHours = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+        /// <summary> Пояса первого экрана в минутах </summary>
+        public IReadOnlyList<int> MainOffsetsMinutes =>
+            (MainOffsetsHours.Count > 0 ? MainOffsetsHours : RussiaOffsetsHours.ToList())
+            .Select(h => h * 60)
+            .Where(CoreBotEngine.Commons.BotTime.IsValidOffset)
+            .Distinct()
+            .OrderBy(x => x)
+            .ToList();
     }
 }

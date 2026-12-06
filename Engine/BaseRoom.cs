@@ -17,6 +17,9 @@ namespace CoreBotEngine.Engine
         public const string Admin = "core.admin";
         public const string Account = "core.account";
 
+        /// <summary> "🕐 Сколько у вас сейчас времени?" (LocalTimeRoom). Команда /time </summary>
+        public const string LocalTime = "core.time";
+
         /// <summary> Экран действий по таймеру (TimedActionRoom). Команда /timers </summary>
         public const string TimedActions = "core.timed";
     }
@@ -283,6 +286,41 @@ namespace CoreBotEngine.Engine
 
         protected static string FormatDate(DateTime utc) => BotTime.FormatDate(utc);
         protected static string FormatDateTime(DateTime utc) => BotTime.Format(utc);
+
+        #region Локальное время игрока
+
+        /// <summary> Игрок указал своё время (иначе везде время бота, Bot:UtcOffsetHours) </summary>
+        protected bool HasLocalTime => User.UtcOffsetMinutes.HasValue;
+
+        /// <summary> Сдвиг игрока от UTC в минутах (или бота по умолчанию) </summary>
+        protected int UserOffsetMinutes => User.UtcOffsetMinutes ?? BotTime.DefaultOffsetMinutes;
+
+        /// <summary> Сейчас на часах игрока </summary>
+        protected DateTime UserNow => BotTime.LocalNowFor(User.UtcOffsetMinutes);
+
+        /// <summary> Сегодня у игрока — для дневных лимитов и наград по его часам </summary>
+        protected DateOnly UserToday => DateOnly.FromDateTime(UserNow);
+
+        /// <summary> UTC из БД -> "14:05" по часам игрока </summary>
+        protected string FormatUserTime(DateTime utc) => BotTime.FormatTime(BotTime.ToLocal(utc, User.UtcOffsetMinutes));
+
+        /// <summary> UTC из БД -> "06.12.2026 14:05" по часам игрока </summary>
+        protected string FormatUserDateTime(DateTime utc) =>
+            BotTime.ToLocal(utc, User.UtcOffsetMinutes).ToString("dd.MM.yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// Открыть "🕐 Сколько у вас сейчас времени?". После выбора (или "Назад") игрок вернётся сюда же — тот же рум, шаг и контекст.
+        ///   if (AddButton("🕐 Моё время", "time").Is) return await OpenLocalTime();
+        /// </summary>
+        protected Task<BotResponse> OpenLocalTime(string? notice = null)
+            => SetRoom(nameof(LocalTimeRoom), 0, new LocalTimeRoomData
+            {
+                ReturnRoom = User.Room,
+                ReturnStep = Step,
+                ReturnDataJson = User.RoomDataJson,
+            }, notice);
+
+        #endregion
     }
 
     /// <summary> Рум с шагами-енамом: StepIs(HomeSteps.main), SetStep(HomeSteps.shop) </summary>

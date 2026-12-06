@@ -60,6 +60,12 @@ namespace CoreBotEngine.Data.Models
         /// <summary> Последняя отправленная клавиатура: текст кнопки -> action. Нужна для ТГ, где приходит только текст </summary>
         public string? LastKeyboardJson { get; set; }
 
+        /// <summary>
+        /// Сдвиг локального времени игрока от UTC в минутах (420 = GMT+7). null — не указывал, берём время бота (Bot:UtcOffsetHours).
+        /// Выбирается в LocalTimeRoom ("🕐 Моё время"), в коде — BotTime.ToLocal(utc, user.UtcOffsetMinutes)
+        /// </summary>
+        public int? UtcOffsetMinutes { get; set; }
+
         public bool IsBlocked { get; set; }
 
         public DateTime? LastActivityAt { get; set; }

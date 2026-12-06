@@ -53,6 +53,7 @@ namespace CoreBotEngine
             services.AddSingleton(settings.Profile);
             services.AddSingleton(settings.Notify);
             services.AddSingleton(settings.TimedActions);
+            services.AddSingleton(settings.LocalTime);
             services.AddSingleton(options);
             services.AddSingleton<RoomRegistry>();
             services.AddSingleton<TariffCatalog>();

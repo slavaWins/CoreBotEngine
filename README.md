@@ -26,7 +26,7 @@ builder.Services.AddBotSeed<MySeed>();             // при необходим�
 |---|---|
 | `Messengers/` | клиенты и поллинг ТГ/ВК без сторонних пакетов |
 | `Engine/` | `BaseRoom`, `BotEngine`, роутинг, отправка |
-| `Rooms/` | общие румы: `SubscriptionRoom`, `TariffsRoom`, `TestPaymentRoom`, `AdminRoom`, `AccountRoom` |
+| `Rooms/` | общие румы: `SubscriptionRoom`, `TariffsRoom`, `TestPaymentRoom`, `AdminRoom`, `AccountRoom`, `LocalTimeRoom` |
 | `Ai/` | `AiModelService` (LLM), `ContentModerationService` (модерация) |
 | `Profile/` | `ProfileService`: публичное имя и логин игрока |
 | `Commons/` | `BotTime`, `BotFormat` (числа, прогресс-бары, длительность) |
@@ -65,6 +65,9 @@ BotFormat.Duration(TimeSpan.FromSeconds(65)); // "1 мин 5 с" (7 с, 2 ч 5 �
   обычные — их notify не затирает.
 - "Давнее" — `Bot:Notify`: старше `EditMaxAgeMinutes` или после него в чате больше `EditMaxMessagesAfter` сообщений.
 - Хранится в памяти: после рестарта просто уйдёт новое сообщение. ТГ правит до 48 ч, ВК — до 24 ч.
+- `BotSender.TryEditNotifyAsync` / `BotNotifier.TryEditNotifyAsync` — **только правка**, новое сообщение не шлётся
+  (для таймеров, которые обновляются сами раз в N минут). `EditMaxAgeMinutes` не учитывается, лимит — 23 ч и
+  `EditMaxMessagesAfter`. Не получилось — `false`, слот забывается до следующего экрана рума.
 - Транспорт: `IMessengerClient.SendAsync` возвращает id сообщения, `EditTextAsync(chatId, messageId, text)`.
 
 ## Действия по таймеру (`TimedActions`)
@@ -109,6 +112,14 @@ var title = PlanTitle(ESubscriptionPlan.Plan2);                                 
 
 В руме: `Plan`, `HasPlan(min)` (уровень не ниже), `IsPaid` (= `Plan > None`), `Paywall(plan, text?)`, `PlanTitle(plan)`.
 В боте удобно завести алиасы: `Plans.Pro = ESubscriptionPlan.Plan1` (см. `GameBotService/Domain/Plans.cs`).
+
+## Локальное время игрока (`LocalTimeRoom`)
+
+Экран «🕐 Сколько у вас сейчас времени?»: кнопки с текущим временем в каждом поясе (без слов «часовой пояс»),
+можно написать время сообщением. Результат — `bot_users.UtcOffsetMinutes` (null — время бота).
+Открыть: `return await OpenLocalTime();` (вернёт обратно), `/time`, кнопка «🕐 Моё время» в «⚙️ Аккаунт».
+В румах: `HasLocalTime`, `UserNow`, `UserToday`, `FormatUserTime(utc)`; вне румов — `BotTime.LocalNowFor(user.UtcOffsetMinutes)`.
+Настройки — `Bot:LocalTime`. Подробно — скилл `.claude/skills/bot-local-time`.
 
 ## Кэш игрока (`Engine/BotPlayerCache`)
 

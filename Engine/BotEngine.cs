@@ -225,6 +225,11 @@ namespace CoreBotEngine.Engine
                     room = nameof(AccountRoom);
                     break;
 
+                case "/time":
+                case BotActions.LocalTime:
+                    room = nameof(LocalTimeRoom);
+                    break;
+
                 case "/timers":
                 case BotActions.TimedActions:
                     room = nameof(TimedActionRoom);

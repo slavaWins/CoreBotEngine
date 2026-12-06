@@ -86,6 +86,36 @@ namespace CoreBotEngine.Engine
             return ok;
         }
 
+        /// <summary> Сколько живёт сообщение для тихой правки (ВК правит до 24 ч) </summary>
+        public static readonly TimeSpan SilentEditMaxAge = TimeSpan.FromHours(23);
+
+        /// <summary>
+        /// Только правка последнего notify-сообщения в слоте — новое НЕ отправляется. Для таймеров, которые
+        /// обновляются сами: если сообщение уехало вверх (Bot:Notify:EditMaxMessagesAfter), старше 23 ч или не
+        /// редактируется — вернёт false и ничего не пришлёт (не спамим). Возраст EditMaxAgeMinutes не учитывается.
+        /// </summary>
+        public async Task<bool> TryEditNotifyAsync(BotUserModel user, string text, string slot = NotifySlots.Main, CancellationToken ct = default)
+        {
+            var client = hub.Get(user.Messenger);
+            if (!client.IsEnabled) return false;
+
+            var last = notifyStore.GetForSilentEdit(user.Id, slot, SilentEditMaxAge);
+            if (last == null) return false;
+
+            try
+            {
+                if (await client.EditTextAsync(user.ChatId, last.MessageId, text, ct)) return true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Warning("[Sender] silent edit of #{UserId} ({Messenger}) failed: {Err}", user.Id, user.Messenger, ex.Message);
+            }
+
+            // не редактируется — больше не пытаемся, пока рум не пришлёт новое
+            notifyStore.Forget(user.Id, slot);
+            return false;
+        }
+
         private async Task<(bool Ok, string? MessageId)> SendCoreAsync(BotUserModel user, BotOutgoingMessage message, CancellationToken ct)
         {
             var client = hub.Get(user.Messenger);
@@ -140,6 +170,22 @@ namespace CoreBotEngine.Engine
             if (user == null || user.IsBlocked) return false;
 
             return await sender.NotifyAsync(user, text, slot, ct);
+        }
+
+        /// <summary>
+        /// Тихая правка notify-сообщения вне диалога: только редактирование, новое не шлётся
+        /// (см. BotSender.TryEditNotifyAsync). Для таймеров, которые обновляются сами.
+        /// </summary>
+        public async Task<bool> TryEditNotifyAsync(long botUserId, string text, string slot = NotifySlots.Main, CancellationToken ct = default)
+        {
+            using var scope = scopeFactory.CreateScope();
+            var users = scope.ServiceProvider.GetRequiredService<BotUserRepository>();
+            var sender = scope.ServiceProvider.GetRequiredService<BotSender>();
+
+            var user = await users.GetCachedAsync(botUserId, ct);
+            if (user == null || user.IsBlocked) return false;
+
+            return await sender.TryEditNotifyAsync(user, text, slot, ct);
         }
 
         /// <summary>
