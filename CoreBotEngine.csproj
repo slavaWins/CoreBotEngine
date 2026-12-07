@@ -35,7 +35,7 @@
     <PackageReference Include="Winsollogy.Winscore" Version="3.0.6" />
     <PackageReference Include="Telegram.Bot" Version="22.10.5.1" />
     <PackageReference Include="VkNet" Version="1.78.0" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="4.1.3" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="2.1.3" />
   </ItemGroup>
 
 </Project>
