@@ -38,6 +38,11 @@ builder.Services.AddBotSeed<MySeed>();             // при необходим�
 
 Рум движка можно переопределить: создай в боте класс с тем же именем (например `TariffsRoom`) — будет использован он.
 
+## Юнит-тесты (`CoreBotEngine.Tests`)
+
+xUnit, запуск — Test Explorer в Visual Studio или `dotnet test CoreBotEngineDev.sln`. Сеть, токены и Postgres не нужны:
+вместо HTTP и мессенджеров — `Fakes/`, тесты с БД (`Db/`) идут на EF InMemory. Боту проект не нужен, в его решение не добавлять.
+
 ## Форматирование (`Commons/BotFormat`)
 
 ```csharp
