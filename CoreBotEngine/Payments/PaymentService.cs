@@ -17,9 +17,9 @@ namespace CoreBotEngine.Payments
         /// <summary> Подтверждение платежа — строго по одному (кнопка "Проверить" и воркер могут прийти одновременно) </summary>
         private static readonly SemaphoreSlim ConfirmLock = new(1, 1);
 
-        /// <summary> Доступные способы оплаты для мессенджера юзера </summary>
-        public IEnumerable<IPaymentProvider> ProvidersFor(EMessenger messenger)
-            => providers.Where(p => p.IsEnabled && p.IsSupported(messenger));
+        /// <summary> Доступные способы оплаты для мессенджера юзера (и тарифа, если указан) </summary>
+        public IEnumerable<IPaymentProvider> ProvidersFor(EMessenger messenger, TariffConfig? tariff = null)
+            => providers.Where(p => p.IsEnabled && p.IsSupported(messenger) && (tariff == null || p.IsSupportedTariff(tariff)));
 
         public IPaymentProvider? GetProvider(string? key) => providers.FirstOrDefault(p => p.Key == key);
 
@@ -61,7 +61,7 @@ namespace CoreBotEngine.Payments
                 {
                     PaymentId = payment.Id,
                     Error = "😔 Не получилось создать платёж. Попробуйте чуть позже"
-                        + (ProvidersFor(user.Messenger).Count() > 1 ? " или выберите другой способ оплаты." : "."),
+                        + (ProvidersFor(user.Messenger, tariff).Count() > 1 ? " или выберите другой способ оплаты." : "."),
                 };
             }
 
@@ -201,6 +201,59 @@ namespace CoreBotEngine.Payments
             Log.Information("[Payments] #{Id} canceled by user", payment.Id);
             return EPaymentStatus.Canceled;
         }
+
+        #region Оплата пришла событием (VK Донат)
+
+        /// <summary> Последний неоплаченный платёж юзера у провайдера </summary>
+        public Task<PaymentModel?> FindPendingAsync(long botUserId, string providerKey, CancellationToken ct = default)
+            => payments.GetDbSet()
+                .Where(x => x.BotUserId == botUserId && x.ProviderKey == providerKey && x.Status == EPaymentStatus.Pending)
+                .OrderByDescending(x => x.Id)
+                .FirstOrDefaultAsync(ct);
+
+        /// <summary>
+        /// Провайдер сообщил об оплате сам, без нашего id платежа: закрываем pending (юзер начал оплату в боте)
+        /// или заводим новый платёж (продление, оплата мимо бота) и выдаём подписку.
+        /// false — оплата с таким providerPaymentId уже засчитана.
+        /// </summary>
+        public async Task<bool> AcceptExternalAsync(long botUserId, TariffConfig tariff, decimal amount, string providerKey,
+            string providerPaymentId, PaymentModel? pending = null, bool notifyUser = true, CancellationToken ct = default)
+        {
+            var same = await FindByProviderIdAsync(providerKey, providerPaymentId, ct);
+            if (same is { Status: EPaymentStatus.Succeeded }) return false;
+
+            var payment = same ?? pending ?? new PaymentModel { BotUserId = botUserId, ProviderKey = providerKey, Status = EPaymentStatus.Pending };
+
+            // юзер мог заплатить не за тот тариф, который выбрал в боте
+            payment.TariffKey = tariff.Key;
+            payment.Amount = amount;
+            payment.Currency = tariff.Currency;
+            payment.Days = tariff.Days;
+            payment.ProviderPaymentId = providerPaymentId;
+
+            if (payment.Id == 0) await payments.CreateAsync(payment);
+            else await payments.UpdateAsync(payment);
+
+            await ConfirmAsync(payment.Id, providerPaymentId, notifyUser, ct);
+            return true;
+        }
+
+        /// <summary> Записать уже прошедшую доплату, которая не меняет срок подписки (для статистики) </summary>
+        public Task AddPaidAsync(long botUserId, TariffConfig tariff, decimal amount, string providerKey, string providerPaymentId, CancellationToken ct = default)
+            => payments.CreateAsync(new PaymentModel
+            {
+                BotUserId = botUserId,
+                TariffKey = tariff.Key,
+                Amount = amount,
+                Currency = tariff.Currency,
+                Days = 0,
+                ProviderKey = providerKey,
+                ProviderPaymentId = providerPaymentId,
+                Status = EPaymentStatus.Succeeded,
+                PaidAt = DateTime.UtcNow,
+            });
+
+        #endregion
 
         /// <summary> Юзер сейчас на экране ожидания именно этого платежа </summary>
         private static bool IsWaitingForPayment(BotUserModel user, long paymentId)

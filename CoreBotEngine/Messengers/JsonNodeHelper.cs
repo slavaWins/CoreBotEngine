@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -21,10 +22,16 @@ namespace CoreBotEngine.Messengers
             return node.ToJsonString();
         }
 
+        /// <summary> Целое число. ВК в некоторых событиях присылает id дробным (44848018.0) — тоже понимаем </summary>
         public static long Long(this JsonNode? node, long def = 0)
         {
             var s = node.Str();
-            return long.TryParse(s, out var r) ? r : def;
+            if (long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r)) return r;
+
+            if (!decimal.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) return def;
+            if (d != decimal.Truncate(d) || d < long.MinValue || d > long.MaxValue) return def;
+
+            return (long)d;
         }
     }
 }

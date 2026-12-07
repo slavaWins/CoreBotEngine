@@ -56,20 +56,24 @@ namespace CoreBotEngine.Engine
         }
 
         /// <summary>
-        /// Notify-ответ в ТГ уходит с inline-кнопками: сообщение с reply-клавиатурой ТГ редактировать не даёт.
-        /// Нижняя клавиатура при этом остаётся прежней (её кнопки продолжают работать — см. BotEngine.KeyboardMapFor).
-        /// Кнопки с action длиннее 64 байт inline не бывают — тогда обычная клавиатура (сообщение не будет правиться).
+        /// Notify-ответ уходит с inline-кнопками (ТГ и ВК): сообщение с reply-клавиатурой ТГ редактировать не даёт.
+        /// Нижнюю клавиатуру движок при этом меняет на одну кнопку "🏠 Меню" (BotEngine.PrepareKeyboardAsync).
+        /// Не влезли в лимиты inline (ТГ — action до 64 байт, ВК — до 10 кнопок) — обычная клавиатура.
         /// </summary>
         public static bool UsesInlineKeyboard(BotUserModel user, BotResponse response)
         {
-            if (user.Messenger != EMessenger.Telegram || response.NotifySlot == null || response.ButtonsCount == 0) return false;
+            if (response.NotifySlot == null || response.ButtonsCount == 0) return false;
 
             var kb = response.ToOutgoing().Keyboard!;
-            if (CoreBotEngine.Messengers.Telegram.TelegramClient.CanBeInline(kb)) return true;
+            if (CanBeInline(user.Messenger, kb)) return true;
 
-            Log.Warning("[Sender] notify slot {Slot}: action longer than 64 bytes, sent with reply keyboard (Telegram won't edit it)", response.NotifySlot);
+            Log.Warning("[Sender] notify slot {Slot}: buttons don't fit {Messenger} inline limits, sent with reply keyboard", response.NotifySlot, user.Messenger);
             return false;
         }
+
+        private static bool CanBeInline(EMessenger messenger, BotKeyboard kb) => messenger == EMessenger.Vk
+            ? CoreBotEngine.Messengers.Vk.VkClient.CanBeInline(kb)
+            : CoreBotEngine.Messengers.Telegram.TelegramClient.CanBeInline(kb);
 
         public async Task<bool> SendAsync(BotUserModel user, BotOutgoingMessage message, CancellationToken ct = default)
             => (await SendCoreAsync(user, message, ct)).Ok;
@@ -112,7 +116,7 @@ namespace CoreBotEngine.Engine
         /// Только правка последнего notify-сообщения в слоте — новое НЕ отправляется. Для таймеров, которые
         /// обновляются сами: если сообщение уехало вверх (Bot:Notify:EditMaxMessagesAfter), старше 23 ч или не
         /// редактируется — вернёт false и ничего не пришлёт (не спамим). Возраст EditMaxAgeMinutes не учитывается.
-        /// inlineKeyboard — заменить inline-кнопки сообщения (ТГ, только если оно ушло с inline-кнопками), null — оставить как есть.
+        /// inlineKeyboard — заменить inline-кнопки сообщения (только если оно ушло с inline-кнопками), null — оставить как есть.
         /// </summary>
         public async Task<bool> TryEditNotifyAsync(BotUserModel user, string text, string slot = NotifySlots.Main, CancellationToken ct = default,
             BotKeyboard? inlineKeyboard = null)
@@ -125,7 +129,7 @@ namespace CoreBotEngine.Engine
 
             // кнопки меняем только у inline-сообщения (у reply-клавиатуры ТГ правку всё равно не даст)
             var replaceKeyboard = inlineKeyboard is { IsEmpty: false } && last.InlineKeyboard != null
-                && CoreBotEngine.Messengers.Telegram.TelegramClient.CanBeInline(inlineKeyboard);
+                && CanBeInline(user.Messenger, inlineKeyboard);
             var keyboard = replaceKeyboard ? inlineKeyboard : last.InlineKeyboard;
 
             try

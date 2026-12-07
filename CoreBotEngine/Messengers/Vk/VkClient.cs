@@ -104,7 +104,7 @@ namespace CoreBotEngine.Messengers.Vk
 
         /// <summary>
         /// messages.edit напрямую через HTTP (как saveMessagesPhoto). ВК даёт редактировать сообщения не старше 24 ч.
-        /// Клавиатуру не передаём — обычная клавиатура ВК висит на диалоге и не меняется.
+        /// Обычная клавиатура висит на диалоге и не меняется, а inline-кнопки передаём заново — иначе при правке они пропадут.
         /// </summary>
         public async Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default, BotKeyboard? inlineKeyboard = null)
         {
@@ -123,6 +123,8 @@ namespace CoreBotEngine.Messengers.Vk
                 ["v"] = ApiVersion,
             };
 
+            if (inlineKeyboard is { IsEmpty: false }) form["keyboard"] = BuildInlineJson(inlineKeyboard, await IsCallbackEnabledAsync(ct));
+
             var http = httpFactory.CreateClient();
             using var content = new FormUrlEncodedContent(form);
             using var resp = await http.PostAsync("https://api.vk.com/method/messages.edit", content, ct);
@@ -138,6 +140,181 @@ namespace CoreBotEngine.Messengers.Vk
 
             return true;
         }
+
+        /// <summary> messages.send напрямую через HTTP с готовым JSON клавиатуры. null — ВК вернул ошибку, сообщение не отправлено </summary>
+        private async Task<string?> TrySendRawAsync(long peerId, string text, string keyboardJson, string attachment, CancellationToken ct)
+        {
+            var form = new Dictionary<string, string>
+            {
+                ["peer_id"] = peerId.ToString(),
+                ["random_id"] = Random.Shared.Next(1, int.MaxValue).ToString(),
+                ["message"] = text,
+                ["keyboard"] = keyboardJson,
+                ["access_token"] = settings.Token,
+                ["v"] = ApiVersion,
+            };
+            if (attachment.Length > 0) form["attachment"] = attachment;
+
+            using var content = new FormUrlEncodedContent(form);
+            var http = httpFactory.CreateClient();
+            using var resp = await http.PostAsync("https://api.vk.com/method/messages.send", content, ct);
+            var node = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct));
+
+            var err = node?["error"];
+            if (err == null) return node?["response"].Str();
+
+            Log.Warning("[VK] send with custom keyboard failed {Code}: {Err}", err["error_code"].Str(), err["error_msg"].Str());
+            return null;
+        }
+
+        #region Inline-кнопки
+
+        public const int MaxInlineButtons = 10;
+        public const int MaxInlineRows = 6;
+        public const int MaxPayloadLength = 255;
+
+        /// <summary> Ключ payload inline-кнопок — отличаем их от кнопок нижней клавиатуры ({"button": ...}) </summary>
+        private const string InlinePayloadKey = "inline";
+
+        private static readonly TimeSpan CallbackCheckInterval = TimeSpan.FromMinutes(5);
+        private bool _callbackEnabled;
+        private DateTime _callbackCheckedAt;
+
+        /// <summary> Влезает ли клавиатура в лимиты inline ВК: до 6 рядов по 5, всего до 10 кнопок, payload до 255 символов </summary>
+        public static bool CanBeInline(BotKeyboard kb)
+        {
+            var rows = kb.Rows.Where(r => r.Count > 0).ToList();
+
+            return rows.Count <= MaxInlineRows
+                && rows.Sum(r => r.Count) <= MaxInlineButtons
+                && rows.All(r => r.Count <= 5 && r.All(b => !string.IsNullOrEmpty(b.Command) && InlinePayload(b).Length <= MaxPayloadLength));
+        }
+
+        private static string InlinePayload(BotButton b) => new JsonObject { [InlinePayloadKey] = b.Command }.ToJsonString(JsonNodeHelper.Options);
+
+        /// <summary> callback = true — нажатие приходит событием message_event, false — сообщением от юзера с текстом кнопки </summary>
+        public static string BuildInlineJson(BotKeyboard kb, bool callback)
+        {
+            var rows = new JsonArray();
+
+            foreach (var row in kb.Rows.Where(r => r.Count > 0))
+            {
+                var buttons = new JsonArray();
+                foreach (var b in row)
+                {
+                    buttons.Add((JsonNode)new JsonObject
+                    {
+                        ["action"] = new JsonObject
+                        {
+                            ["type"] = callback ? "callback" : "text",
+                            ["label"] = MessengerTextHelper.CutChars(b.Text, 40),
+                            ["payload"] = InlinePayload(b),
+                        },
+                        ["color"] = "secondary",
+                    });
+                }
+                rows.Add((JsonNode)buttons);
+            }
+
+            return new JsonObject { ["inline"] = true, ["buttons"] = rows }.ToJsonString();
+        }
+
+        /// <summary>
+        /// Включено ли в Long Poll событие message_event ("Действие с сообщением"). Без него callback-кнопка крутит
+        /// ожидание и бот о нажатии не узнает — тогда inline-кнопки делаем обычными текстовыми.
+        /// </summary>
+        private async Task<bool> IsCallbackEnabledAsync(CancellationToken ct)
+        {
+            if (DateTime.UtcNow - _callbackCheckedAt < CallbackCheckInterval) return _callbackEnabled;
+
+            var enabled = false;
+            try
+            {
+                using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["group_id"] = (await GetGroupIdAsync(ct)).ToString(),
+                    ["access_token"] = settings.Token,
+                    ["v"] = ApiVersion,
+                });
+                var http = httpFactory.CreateClient();
+                using var resp = await http.PostAsync("https://api.vk.com/method/groups.getLongPollSettings", content, ct);
+                var node = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct));
+
+                var value = node?["response"]?["events"]?["message_event"].Str();
+                enabled = value is "1" or "true";
+
+                if (!enabled)
+                {
+                    Log.Warning("[VK] событие message_event («Действие с сообщением») выключено в Long Poll API — inline-кнопки будут "
+                        + "отправлять сообщение от юзера. {Err}", node?["error"]?["error_msg"].Str() ?? "");
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Warning("[VK] getLongPollSettings: {Err}", ex.Message);
+            }
+
+            _callbackEnabled = enabled;
+            _callbackCheckedAt = DateTime.UtcNow;
+            return enabled;
+        }
+
+        /// <summary> message_event (нажата callback-кнопка) -> BotIncomingMessage. null — не наша кнопка </summary>
+        public static BotIncomingMessage? MapCallback(string json)
+        {
+            var obj = JsonNode.Parse(json)?["object"];
+            var userId = obj?["user_id"].Long() ?? 0;
+            var command = ParsePayload(obj?["payload"].Str());
+            if (userId <= 0 || string.IsNullOrEmpty(command)) return null;
+
+            var peerId = obj!["peer_id"].Long(userId);
+
+            return new BotIncomingMessage
+            {
+                Messenger = EMessenger.Vk,
+                ChatId = peerId.ToString(),
+                UserId = userId.ToString(),
+                Command = command,
+                CallbackId = obj["event_id"].Str(),
+                IsInlineButton = true,
+                IsGroupChat = peerId >= ChatPeerIdStart,
+            };
+        }
+
+        /// <summary> Убрать "ожидание" с нажатой callback-кнопки. Ошибки только в лог </summary>
+        public async Task AnswerCallbackAsync(BotIncomingMessage msg, CancellationToken ct = default)
+        {
+            try
+            {
+                using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["event_id"] = msg.CallbackId ?? "",
+                    ["user_id"] = msg.UserId,
+                    ["peer_id"] = msg.ChatId,
+                    ["access_token"] = settings.Token,
+                    ["v"] = ApiVersion,
+                });
+                var http = httpFactory.CreateClient();
+                using var resp = await http.PostAsync("https://api.vk.com/method/messages.sendMessageEventAnswer", content, ct);
+
+                var err = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct))?["error"];
+                if (err != null) Log.Warning("[VK] answer callback {Code}: {Err}", err["error_code"].Str(), err["error_msg"].Str());
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Warning("[VK] answer callback: {Err}", ex.Message);
+            }
+        }
+
+        /// <summary> Нажата inline-кнопка текстового типа (message_event выключен) </summary>
+        private static bool IsInlinePayload(string? payload)
+        {
+            if (string.IsNullOrWhiteSpace(payload)) return false;
+            try { return JsonNode.Parse(payload) is JsonObject obj && obj.ContainsKey(InlinePayloadKey); }
+            catch (System.Text.Json.JsonException) { return false; }
+        }
+
+        #endregion
 
         private async Task<string?> SendCoreAsync(long peerId, BotOutgoingMessage message, bool useCache, CancellationToken ct)
         {
@@ -161,6 +338,15 @@ namespace CoreBotEngine.Messengers.Vk
                 {
                     Log.Warning("[VK] upload {Type} {Source}: {Err}", media.Type, media.Source, ex.Message);
                 }
+            }
+
+            if (message.InlineKeyboard && message.Keyboard is { IsEmpty: false } inline)
+            {
+                // ToString() вложения VkNet — "photo{owner}_{id}_{key}", как ждёт API
+                var sentId = await TrySendRawAsync(peerId, text, BuildInlineJson(inline, await IsCallbackEnabledAsync(ct)),
+                    string.Join(",", attachments.Select(a => a.ToString())), ct);
+                if (sentId != null) return sentId;
+                // ВК не принял inline — ниже уйдёт с обычной клавиатурой
             }
 
             var prm = new MessagesSendParams
@@ -360,6 +546,7 @@ namespace CoreBotEngine.Messengers.Vk
                 UserId = fromId.ToString(),
                 Text = MentionRegex.Replace(m.Text ?? "", "").Trim(),
                 Command = ParsePayload(m.Payload),
+                IsInlineButton = IsInlinePayload(m.Payload),
                 IsGroupChat = isGroupChat,
                 IsBotAddedToGroup = botAdded,
             };

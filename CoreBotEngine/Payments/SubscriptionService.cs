@@ -121,6 +121,66 @@ namespace CoreBotEngine.Payments
             return current;
         }
 
+        /// <summary>
+        /// Юзер отменил автопродление у самого провайдера (пришло событие). Доступ остаётся до PaidUntil.
+        /// null — активной подписки этого провайдера нет.
+        /// </summary>
+        public async Task<SubscriptionModel?> CanceledAtProviderAsync(long botUserId, string providerKey, CancellationToken ct = default)
+        {
+            var current = await GetActiveTrackedAsync(botUserId, ct);
+            if (current == null || current.ProviderKey != providerKey || current.Status != ESubscriptionStatus.Active) return null;
+
+            current.Status = ESubscriptionStatus.Canceled;
+            current.AutoRenew = false;
+            current.CanceledAt = DateTime.UtcNow;
+            await subs.UpdateAsync(current);
+
+            Log.Information("[Subscriptions] sub #{Id} canceled at {Provider}, access until {PaidUntil}", current.Id, providerKey, current.PaidUntil);
+            return current;
+        }
+
+        /// <summary>
+        /// У провайдера подписка действует (вернул после отмены, сменил сумму), нового списания не было.
+        /// Есть оплаченный срок того же тарифа или провайдера — включаем автопродление, срок не меняем.
+        /// Иначе — новая подписка на tariff.Days: когда следующее списание, провайдер не сообщает.
+        /// </summary>
+        public async Task<SubscriptionModel> ActivateFromProviderAsync(long botUserId, TariffConfig tariff, string providerKey, CancellationToken ct = default)
+        {
+            var sub = await GetActiveTrackedAsync(botUserId, ct);
+
+            if (sub != null && (sub.ProviderKey == providerKey || string.Equals(sub.TariffKey, tariff.Key, StringComparison.OrdinalIgnoreCase)))
+            {
+                sub.TariffKey = tariff.Key;
+                sub.ProviderKey = providerKey;
+                sub.Status = ESubscriptionStatus.Active;
+                sub.AutoRenew = true;
+                sub.CanceledAt = null;
+                await subs.UpdateAsync(sub);
+            }
+            else
+            {
+                if (sub != null)
+                {
+                    sub.Status = ESubscriptionStatus.Expired;
+                    await subs.UpdateAsync(sub);
+                }
+
+                sub = new SubscriptionModel
+                {
+                    BotUserId = botUserId,
+                    TariffKey = tariff.Key,
+                    Status = ESubscriptionStatus.Active,
+                    PaidUntil = DateTime.UtcNow.AddDays(tariff.Days),
+                    ProviderKey = providerKey,
+                    AutoRenew = true,
+                };
+                await subs.CreateAsync(sub);
+            }
+
+            Log.Information("[Subscriptions] sub #{Id} of user #{UserId} activated by {Provider}, until {PaidUntil}", sub.Id, botUserId, providerKey, sub.PaidUntil);
+            return sub;
+        }
+
         /// <summary> Закрыть истёкшие подписки. Возвращает закрытые — чтобы уведомить юзеров </summary>
         public async Task<List<SubscriptionModel>> ExpireOutdatedAsync(CancellationToken ct = default)
         {
@@ -130,13 +190,39 @@ namespace CoreBotEngine.Payments
                 .Where(x => (x.Status == ESubscriptionStatus.Active || x.Status == ESubscriptionStatus.Canceled) && x.PaidUntil <= now)
                 .ToListAsync(ct);
 
+            var expired = new List<SubscriptionModel>();
+
             foreach (var s in list)
             {
+                // провайдер продлевает сам — даём событию о продлении время дойти (один раз: AutoRenew снимаем, событие вернёт)
+                var grace = providers.FirstOrDefault(x => x.Key == s.ProviderKey)?.RenewalGrace ?? TimeSpan.Zero;
+                if (grace > TimeSpan.Zero && s.Status == ESubscriptionStatus.Active && s.AutoRenew)
+                {
+                    var hasOther = await subs.GetDbSet().AsNoTracking().AnyAsync(x => x.BotUserId == s.BotUserId && x.Id != s.Id
+                        && (x.Status == ESubscriptionStatus.Active || x.Status == ESubscriptionStatus.Canceled) && x.PaidUntil > now, ct);
+
+                    if (hasOther)
+                    {
+                        // продление уже пришло отдельной подпиской — старую закрываем молча
+                        s.Status = ESubscriptionStatus.Expired;
+                    }
+                    else
+                    {
+                        s.PaidUntil = now + grace;
+                        s.AutoRenew = false;
+                        Log.Information("[Subscriptions] sub #{Id}: waiting for renewal from {Provider} until {PaidUntil}", s.Id, s.ProviderKey, s.PaidUntil);
+                    }
+
+                    await subs.UpdateAsync(s);
+                    continue;
+                }
+
                 s.Status = ESubscriptionStatus.Expired;
                 await subs.UpdateAsync(s);
+                expired.Add(s);
             }
 
-            return list;
+            return expired;
         }
     }
 }

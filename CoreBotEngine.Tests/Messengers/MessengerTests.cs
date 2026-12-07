@@ -1,5 +1,6 @@
 using CoreBotEngine.Messengers;
 using CoreBotEngine.Messengers.Telegram;
+using CoreBotEngine.Messengers.Vk;
 using System.Text.Json.Nodes;
 
 namespace CoreBotEngine.Tests
@@ -43,6 +44,38 @@ namespace CoreBotEngine.Tests
             Assert.True(TelegramClient.CanBeInline(Keyboard(new string('я', 32))));
             Assert.False(TelegramClient.CanBeInline(Keyboard(new string('я', 33))));
             Assert.False(TelegramClient.CanBeInline(Keyboard("")));
+        }
+
+        [Fact]
+        public void Vk_InlineKeyboard_JsonAndLimits()
+        {
+            var node = JsonNode.Parse(VkClient.BuildInlineJson(Keyboard("refresh"), callback: true))!;
+            var action = node["buttons"]![0]![0]!["action"];
+
+            Assert.Equal("true", node["inline"].Str());
+            Assert.Equal("callback", action!["type"].Str());
+            Assert.Equal("{\"inline\":\"refresh\"}", action["payload"].Str());
+
+            var row = Enumerable.Range(0, 5).Select(i => new BotButton("b" + i, "a" + i)).ToList();
+            Assert.True(VkClient.CanBeInline(new BotKeyboard { Rows = new() { row, row } }));
+            Assert.False(VkClient.CanBeInline(new BotKeyboard { Rows = new() { row, row, row } }));
+        }
+
+        [Fact]
+        public void Vk_MapCallback()
+        {
+            var msg = VkClient.MapCallback("""
+                {"type":"message_event","object":{"user_id":42,"peer_id":42,"event_id":"e1","payload":{"inline":"refresh"}}}
+                """);
+
+            Assert.NotNull(msg);
+            Assert.Equal("refresh", msg.Command);
+            Assert.Equal("42", msg.UserId);
+            Assert.Equal("e1", msg.CallbackId);
+            Assert.True(msg.IsInlineButton);
+            Assert.False(msg.IsGroupChat);
+
+            Assert.Null(VkClient.MapCallback("""{"type":"message_event","object":{"user_id":42,"peer_id":42}}"""));
         }
 
         [Fact]

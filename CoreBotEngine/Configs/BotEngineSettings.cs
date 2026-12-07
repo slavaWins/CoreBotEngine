@@ -5,6 +5,7 @@ using CoreBotEngine.Messengers.Telegram;
 using CoreBotEngine.Messengers.Vk;
 using CoreBotEngine.Payments;
 using CoreBotEngine.Payments.Tinkoff;
+using CoreBotEngine.Payments.VkDonut;
 using CoreBotEngine.TimedActions;
 
 namespace CoreBotEngine.Configs
@@ -113,6 +114,9 @@ namespace CoreBotEngine.Configs
 
         /// <summary> Эквайринг Т-Банка (demo / prod) </summary>
         public TinkoffSettings Tinkoff { get; set; } = new();
+
+        /// <summary> VK Донат: регулярная поддержка и разовые донаты (только ВК) </summary>
+        public VkDonutSettings VkDonut { get; set; } = new();
     }
 
     /// <summary>

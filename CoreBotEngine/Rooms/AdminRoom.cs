@@ -4,6 +4,7 @@ using CoreBotEngine.Commons;
 using CoreBotEngine.Engine;
 using CoreBotEngine.Messengers;
 using CoreBotEngine.Payments;
+using CoreBotEngine.Payments.VkDonut;
 using System.Text;
 
 namespace CoreBotEngine.Rooms
@@ -27,7 +28,7 @@ namespace CoreBotEngine.Rooms
     }
 
     /// <summary> Админка. Доступна только id из Bot:Admins </summary>
-    public class AdminRoom(AdminStatsService stats, TariffCatalog tariffs, AnalyticsReport analytics) : BaseRoomEnum<AdminSteps>
+    public class AdminRoom(AdminStatsService stats, TariffCatalog tariffs, AnalyticsReport analytics, VkDonutSettings vkDonut) : BaseRoomEnum<AdminSteps>
     {
         public override async Task<BotResponse> HandleAsync()
         {
@@ -75,6 +76,11 @@ namespace CoreBotEngine.Rooms
             if (AddButton("💰 Последние оплаты", "payments").Is) return await SetStep(AdminSteps.payments);
             if (AddButton("👥 Новые юзеры", "users").Is) return await SetStep(AdminSteps.users);
             AddLine();
+            if (vkDonut.Enabled && Messenger == EMessenger.Vk)
+            {
+                if (AddButton("🧪 VK Донат", "vkdonut").Is) return await SetRoom<VkDonutTestRoom>();
+                AddLine();
+            }
             if (AddButton("🔄 Обновить", "refresh").Is) return await Refresh();
             if (AddButton("🏠 На главную", "back").Is) return await GoHome();
 

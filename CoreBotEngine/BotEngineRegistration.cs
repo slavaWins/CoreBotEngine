@@ -12,6 +12,7 @@ using CoreBotEngine.Messengers.Telegram;
 using CoreBotEngine.Messengers.Vk;
 using CoreBotEngine.Payments;
 using CoreBotEngine.Payments.Tinkoff;
+using CoreBotEngine.Payments.VkDonut;
 using CoreBotEngine.Profile;
 using CoreBotEngine.Saves;
 using CoreBotEngine.Support;
@@ -119,6 +120,14 @@ namespace CoreBotEngine
                 });
             services.AddPaymentProvider<TinkoffPaymentProvider>();
 
+            // VK Донат: оплаты приходят событиями в VkLongPollService
+            services.AddSingleton(settings.Payments.VkDonut);
+            services.AddSingleton<VkDonutJournal>();
+            services.AddSingleton<VkDonutDispatcher>();
+            services.AddScoped<VkDonutService>();
+            services.AddPaymentProvider<VkDonutRegularProvider>();
+            services.AddPaymentProvider<VkDonutOneTimeProvider>();
+
             services.AddScoped<AdminStatsService>();
 
             // Аналитика: analytics.Increment("user.reg") -> bot_analytics
@@ -145,9 +154,11 @@ namespace CoreBotEngine
             services.AddHostedService<BotReminderWorker>();
             services.AddHostedService<AdminStartupNotifier>();
 
-            Log.Information("[BotEngine] payments: test {Test}, tinkoff {Tinkoff}",
+            Log.Information("[BotEngine] payments: test {Test}, tinkoff {Tinkoff}, vk donut regular {VkRegular}, one-time {VkOneTime}",
                 settings.Payments.TestEnabled ? "on" : "off",
-                settings.Payments.Tinkoff.IsConfigured ? settings.Payments.Tinkoff.Mode : settings.Payments.Tinkoff.Enabled ? "НЕ НАСТРОЕН (нет ключей)" : "off");
+                settings.Payments.Tinkoff.IsConfigured ? settings.Payments.Tinkoff.Mode : settings.Payments.Tinkoff.Enabled ? "НЕ НАСТРОЕН (нет ключей)" : "off",
+                settings.Payments.VkDonut.IsRegularActive ? "on" : "off",
+                settings.Payments.VkDonut.IsOneTimeActive ? "on" : "off");
 
             Log.Information("[BotEngine] player cache: {Cache}",
                 settings.Cache.Enabled ? $"on, {settings.Cache.PlayerSeconds} s (max {settings.Cache.MaxSeconds} s)" : "off");

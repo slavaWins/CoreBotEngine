@@ -1,6 +1,7 @@
 using CoreBotEngine.Data.Models;
 using CoreBotEngine.Engine;
 using CoreBotEngine.Payments;
+using CoreBotEngine.Payments.VkDonut;
 
 namespace CoreBotEngine.Rooms
 {
@@ -36,7 +37,10 @@ namespace CoreBotEngine.Rooms
                 SetText("💳 Подписка\n\n"
                     + $"Тариф: {TariffTitle}\n"
                     + $"Статус: {status}\n"
-                    + $"Оплачено до: {FormatDate(sub.PaidUntil)}\n"
+                    // VK Донат продлевается сам
+                    + (sub.AutoRenew && sub.ProviderKey == VkDonutRegularProvider.ProviderKey
+                        ? $"Продлится автоматически: {FormatDate(sub.PaidUntil)}\n"
+                        : $"Оплачено до: {FormatDate(sub.PaidUntil)}\n")
                     + $"Автопродление: {(sub.AutoRenew ? "включено" : "выключено")}\n"
                     + $"Способ оплаты: {provider}");
 
@@ -61,6 +65,15 @@ namespace CoreBotEngine.Rooms
         {
             var sub = Subscription;
             if (sub is not { Status: ESubscriptionStatus.Active }) return await SetStep(SubscriptionSteps.info);
+
+            // автопродление отключается только у провайдера (VK Донат)
+            var manual = sub.AutoRenew ? payments.GetProvider(sub.ProviderKey)?.ManualCancelText : null;
+            if (manual != null)
+            {
+                SetText("🚫 Отмена подписки\n\n" + manual);
+                if (AddButton("⬅️ Назад", "no").Is) return await SetStep(SubscriptionSteps.info);
+                return Response;
+            }
 
             SetText($"Вы уверены, что хотите отменить подписку «{TariffTitle}»?\n\n"
                 + $"Доступ сохранится до {FormatDate(sub.PaidUntil)}, после этого подписка не продлится и деньги больше не спишутся.");

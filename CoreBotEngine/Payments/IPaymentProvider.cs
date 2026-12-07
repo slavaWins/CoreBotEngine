@@ -22,6 +22,21 @@ namespace CoreBotEngine.Payments
 
         bool IsSupported(EMessenger messenger);
 
+        /// <summary> Можно ли оплатить этим способом такой тариф (лимиты суммы, срок) </summary>
+        bool IsSupportedTariff(TariffConfig tariff) => true;
+
+        /// <summary>
+        /// Не null — автопродление из бота не отключить, юзер делает это у провайдера сам. Текст с инструкцией:
+        /// "💳 Подписка" покажет его вместо подтверждения отмены.
+        /// </summary>
+        string? ManualCancelText => null;
+
+        /// <summary>
+        /// Провайдер сам присылает событие о продлении: сколько ждать его после окончания срока, прежде чем закрыть подписку.
+        /// Доступ на это время сохраняется. Ноль — закрываем сразу.
+        /// </summary>
+        TimeSpan RenewalGrace => TimeSpan.Zero;
+
         /// <summary>
         /// Создать платёж у провайдера. Вернуть либо ссылку на оплату (Url),
         /// либо рум, куда отправить юзера (RedirectRoom), как делает TestPaymentProvider.
@@ -41,6 +56,9 @@ namespace CoreBotEngine.Payments
 
         /// <summary> Ссылка на оплату </summary>
         public string? Url { get; set; }
+
+        /// <summary> Подсказка на экране оплаты: что нажать, какую сумму указать </summary>
+        public string? Hint { get; set; }
 
         /// <summary> Или рум, куда перекинуть юзера (контекст: PaymentRoomData) </summary>
         public string? RedirectRoom { get; set; }

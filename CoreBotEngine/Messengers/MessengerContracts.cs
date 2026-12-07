@@ -55,9 +55,9 @@ namespace CoreBotEngine.Messengers
         public BotKeyboard? Keyboard { get; set; }
 
         /// <summary>
-        /// ТГ: клавиатура inline-кнопками под сообщением (нажатие = callback с action), а не нижней reply-клавиатурой.
+        /// Клавиатура inline-кнопками под сообщением (нажатие = callback с action), а не нижней клавиатурой.
         /// Так делаются notify-сообщения: сообщение с reply-клавиатурой ТГ редактировать не даёт ("message can't be edited").
-        /// ВК игнорирует. Ставит BotSender (см. BotSender.UsesInlineKeyboard)
+        /// Ставит BotSender (см. BotSender.UsesInlineKeyboard)
         /// </summary>
         public bool InlineKeyboard { get; set; }
 
@@ -81,8 +81,11 @@ namespace CoreBotEngine.Messengers
         /// <summary> action из кнопки (payload в ВК / callback_data в ТГ). null — обычный текст </summary>
         public string? Command { get; set; }
 
-        /// <summary> ТГ: id callback_query </summary>
+        /// <summary> Нажатие callback-кнопки: id callback_query в ТГ, event_id в ВК </summary>
         public string? CallbackId { get; set; }
+
+        /// <summary> ВК: нажата inline-кнопка под сообщением, а не кнопка нижней клавиатуры </summary>
+        public bool IsInlineButton { get; set; }
 
         public string? FirstName { get; set; }
         public string? LastName { get; set; }
@@ -107,7 +110,7 @@ namespace CoreBotEngine.Messengers
         /// <summary>
         /// Заменить текст уже отправленного сообщения бота.
         /// false — отредактировать нельзя (удалено, слишком старое, не найдено) — тогда шлите новое.
-        /// inlineKeyboard — ТГ: inline-кнопки сообщения (без них при правке они пропадут). ВК игнорирует.
+        /// inlineKeyboard — inline-кнопки сообщения (без них при правке они пропадут).
         /// </summary>
         Task<bool> EditTextAsync(string chatId, string messageId, string text, CancellationToken ct = default, BotKeyboard? inlineKeyboard = null);
 

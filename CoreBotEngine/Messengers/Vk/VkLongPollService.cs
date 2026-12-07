@@ -1,5 +1,6 @@
 using CoreBotEngine.Analytics;
 using CoreBotEngine.Engine;
+using CoreBotEngine.Payments.VkDonut;
 using System.Threading.Channels;
 using VkNet.Model;
 using VkNet.Utils.BotsLongPoll;
@@ -8,11 +9,13 @@ namespace CoreBotEngine.Messengers.Vk
 {
     /// <summary>
     /// Bots Long Poll через VkNet (BotsLongPollUpdatesHandler). В сообществе должно быть включено:
-    /// Управление -> Работа с API -> Long Poll API: Включён, тип событий: "Входящее сообщение";
+    /// Управление -> Работа с API -> Long Poll API: Включён, типы событий: "Входящее сообщение" и "Действие с сообщением"
+    /// (для Bot:Payments:VkDonut — ещё все события "VK Донат");
     /// Сообщения -> Сообщения сообщества: Включены; Настройки для бота -> Возможности ботов: Включены.
     /// Ключ доступа с правами: управление сообществом, сообщения, фотографии, документы.
     /// </summary>
-    public class VkLongPollService(VkClient client, VkSettings settings, BotUpdateDispatcher dispatcher, AnalyticsService analytics) : BackgroundService
+    public class VkLongPollService(VkClient client, VkSettings settings, BotUpdateDispatcher dispatcher, AnalyticsService analytics,
+        VkDonutDispatcher donut) : BackgroundService
     {
         private const int MaxErrorsInRow = 3;
 
@@ -27,7 +30,7 @@ namespace CoreBotEngine.Messengers.Vk
             await Task.Yield();
 
             // VkNet отдаёт апдейты синхронным колбэком — складываем в очередь и обрабатываем по одному
-            var queue = Channel.CreateUnbounded<BotIncomingMessage>(new UnboundedChannelOptions { SingleReader = true });
+            var queue = Channel.CreateUnbounded<Func<CancellationToken, Task>>(new UnboundedChannelOptions { SingleReader = true });
             var consumer = ConsumeAsync(queue.Reader, stoppingToken);
 
             while (!stoppingToken.IsCancellationRequested)
@@ -51,6 +54,30 @@ namespace CoreBotEngine.Messengers.Vk
 
                             foreach (var item in e.Updates)
                             {
+                                // Не сообщения (донаты и т.п.) — по сырому json: VkNet знает не все типы событий
+                                var type = item.RawUpdate?["type"]?.ToString() ?? "";
+                                if (type.Length > 0 && !type.StartsWith("message_", StringComparison.Ordinal))
+                                {
+                                    if (donut.IsEnabled)
+                                    {
+                                        var json = item.RawUpdate!.ToString();
+                                        queue.Writer.TryWrite(t => donut.DispatchAsync(json, t));
+                                    }
+                                    continue;
+                                }
+
+                                // нажата inline-кнопка (callback)
+                                if (type == "message_event")
+                                {
+                                    var click = VkClient.MapCallback(item.RawUpdate!.ToString());
+                                    if (click != null)
+                                    {
+                                        _ = client.AnswerCallbackAsync(click, stoppingToken); // сразу, не дожидаясь очереди
+                                        queue.Writer.TryWrite(t => dispatcher.DispatchAsync(click, t));
+                                    }
+                                    continue;
+                                }
+
                                 if (item.Exception != null)
                                 {
                                     Log.Warning("[VK] can't parse update: {Err}", item.Exception.Message);
@@ -60,7 +87,12 @@ namespace CoreBotEngine.Messengers.Vk
                                 if (item.Update?.Instance is MessageNew messageNew)
                                 {
                                     var msg = VkClient.Map(messageNew, groupId);
-                                    if (msg != null) queue.Writer.TryWrite(msg);
+                                    if (msg != null)
+                                    {
+                                        long.TryParse(item.RawUpdate?["object"]?["message"]?["date"]?.ToString(), out var sentUnix);
+                                        var receivedAt = DateTimeOffset.UtcNow;
+                                        queue.Writer.TryWrite(t => HandleMessageAsync(msg, sentUnix, receivedAt, t));
+                                    }
                                 }
                             }
                         },
@@ -127,11 +159,29 @@ namespace CoreBotEngine.Messengers.Vk
             ex is VkNet.Exception.AccessDeniedException or VkNet.Exception.UserAuthorizationFailException
             || (ex.InnerException != null && IsAccessError(ex.InnerException));
 
-        private async Task ConsumeAsync(ChannelReader<BotIncomingMessage> reader, CancellationToken ct)
+        private const double SlowSeconds = 3;
+
+        /// <summary> Обработать сообщение. Если юзер ждал долго — в лог, на каком этапе: ВК отдал поздно, стояло в очереди или долго отвечали </summary>
+        private async Task HandleMessageAsync(BotIncomingMessage msg, long sentUnix, DateTimeOffset receivedAt, CancellationToken ct)
         {
-            await foreach (var msg in reader.ReadAllAsync(ct))
+            var startedAt = DateTimeOffset.UtcNow;
+            await dispatcher.DispatchAsync(msg, ct);
+
+            var delivery = sentUnix > 0 ? (receivedAt - DateTimeOffset.FromUnixTimeSeconds(sentUnix)).TotalSeconds : 0;
+            var inQueue = (startedAt - receivedAt).TotalSeconds;
+            var handling = (DateTimeOffset.UtcNow - startedAt).TotalSeconds;
+
+            if (delivery + inQueue + handling < SlowSeconds) return;
+
+            Log.Warning("[VK] медленный ответ юзеру {UserId}: доставка из ВК {Delivery:0.0} с, очередь {Queue:0.0} с, обработка и отправка {Handling:0.0} с",
+                msg.UserId, delivery, inQueue, handling);
+        }
+
+        private static async Task ConsumeAsync(ChannelReader<Func<CancellationToken, Task>> reader, CancellationToken ct)
+        {
+            await foreach (var handle in reader.ReadAllAsync(ct))
             {
-                await dispatcher.DispatchAsync(msg, ct);
+                await handle(ct);
             }
         }
     }

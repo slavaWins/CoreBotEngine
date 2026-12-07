@@ -111,7 +111,7 @@ namespace CoreBotEngine.Engine
 
             FinalizeResponse(session, response);
 
-            user.LastKeyboardJson = KeyboardMapFor(user, response, prevRoom, prevStep);
+            user.LastKeyboardJson = await PrepareKeyboardAsync(user, response, prevRoom, prevStep, ct);
             user.LastActivityAt = DateTime.UtcNow;
             await users.UpdateAsync(user);
 
@@ -178,7 +178,7 @@ namespace CoreBotEngine.Engine
 
             FinalizeResponse(session, response);
 
-            user.LastKeyboardJson = KeyboardMapFor(user, response, prevRoom, prevStep);
+            user.LastKeyboardJson = await PrepareKeyboardAsync(user, response, prevRoom, prevStep, ct);
             await users.UpdateAsync(user);
 
             return await sender.SendAsync(user, response, ct);
@@ -194,6 +194,13 @@ namespace CoreBotEngine.Engine
 
             if (!string.IsNullOrEmpty(msg.Command))
             {
+                // ВК: кнопка нижней клавиатуры, оставшейся от другого рума (сейчас на экране inline-сообщение) — вернём в тот рум
+                if (msg.Messenger == EMessenger.Vk && !msg.IsInlineButton
+                    && TryFindPinned(user.LastKeyboardJson, text, msg.Command, out var pinnedRoom, out var pinnedStep))
+                {
+                    SetRoomState(user, pinnedRoom, pinnedStep, null);
+                }
+
                 request.Action = msg.Command!;
                 return;
             }
@@ -339,10 +346,40 @@ namespace CoreBotEngine.Engine
             s.Request.Text = "";
         }
 
+        private const string MenuButtonText = "🏠 Меню";
+        private const string MenuKeyboardText = "👇 Вернуться в меню — кнопка внизу";
+
+        /// <summary>
+        /// Карта клавиатуры для LastKeyboardJson. Если ответ уходит с inline-кнопками, нижняя клавиатура прошлого экрана больше
+        /// не нужна — меняем её на одну кнопку "🏠 Меню". Inline и нижнюю клавиатуру в одном сообщении не отправить (ни ТГ, ни ВК),
+        /// поэтому она уходит отдельным коротким сообщением перед экраном — один раз, пока внизу не появится другая.
+        /// </summary>
+        private async Task<string> PrepareKeyboardAsync(BotUserModel user, BotResponse response, string prevRoom, int prevStep, CancellationToken ct)
+        {
+            if (BotSender.UsesInlineKeyboard(user, response))
+            {
+                if (IsMenuKeyboard(user.LastKeyboardJson)) return user.LastKeyboardJson!;
+
+                var menu = new BotResponse { Text = MenuKeyboardText };
+                menu.AddButton(MenuButtonText, BotActions.Home);
+
+                if (await sender.SendAsync(user, menu.ToOutgoing(), ct)) return menu.BuildKeyboardMapJson();
+                // не отправилось — внизу осталась старая клавиатура, её кнопки привяжем к прошлому руму
+            }
+
+            return KeyboardMapFor(user, response, prevRoom, prevStep);
+        }
+
+        private static bool IsMenuKeyboard(string? keyboardJson)
+        {
+            var map = BotResponse.ParseKeyboardMap(keyboardJson);
+            return map.Count == 1 && map.TryGetValue(MenuButtonText, out var action) && action == BotActions.Home;
+        }
+
         private const string PinnedPrefix = "@@";
 
         /// <summary>
-        /// Карта "текст кнопки -> action" для ТГ. Если ответ уходит inline-кнопками (notify в ТГ), нижняя reply-клавиатура
+        /// Карта "текст кнопки -> action". Если ответ уходит inline-кнопками (notify), нижняя reply-клавиатура
         /// у юзера остаётся от прошлого экрана — её кнопки оставляем в карте, привязав к руму, который её нарисовал
         /// ("@@HomeRoom:0|stats"): нажмут — вернёмся в тот рум с этим action. Inline-нажатия приходят callback'ом, карта им не нужна.
         /// </summary>
@@ -355,6 +392,22 @@ namespace CoreBotEngine.Engine
                 x => x.Value.StartsWith(PinnedPrefix, StringComparison.Ordinal) ? x.Value : $"{PinnedPrefix}{prevRoom}:{prevStep}|{x.Value}");
 
             return System.Text.Json.JsonSerializer.Serialize(pinned);
+        }
+
+        /// <summary> ВК присылает action сам, по карте ищем только рум, который нарисовал кнопку: по тексту, а обрезанную до 40 символов — по action </summary>
+        internal static bool TryFindPinned(string? keyboardJson, string text, string command, out string room, out int step)
+        {
+            var map = BotResponse.ParseKeyboardMap(keyboardJson);
+
+            if (map.TryGetValue(text, out var value) && TryUnpin(value, out room, out step, out var action) && action == command) return true;
+
+            foreach (var v in map.Values)
+            {
+                if (TryUnpin(v, out room, out step, out action) && action == command) return true;
+            }
+
+            room = ""; step = 0;
+            return false;
         }
 
         private static bool TryUnpin(string value, out string room, out int step, out string action)

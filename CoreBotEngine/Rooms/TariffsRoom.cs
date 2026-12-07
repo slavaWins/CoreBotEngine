@@ -19,6 +19,9 @@ namespace CoreBotEngine.Rooms
         public long PaymentId { get; set; }
         public string? PaymentUrl { get; set; }
 
+        /// <summary> Подсказка провайдера: что нажать по ссылке </summary>
+        public string? Hint { get; set; }
+
         /// <summary> До какого времени (UTC) действует ссылка. null — без ограничения </summary>
         public DateTime? ExpiresAt { get; set; }
     }
@@ -50,7 +53,7 @@ namespace CoreBotEngine.Rooms
                     SetData(data);
 
                     // Способ оплаты один — выбирать нечего, сразу к оплате. Ошибка — остаёмся на списке тарифов
-                    var available = payments.ProvidersFor(Messenger).ToList();
+                    var available = payments.ProvidersFor(Messenger, t).ToList();
                     if (available.Count == 1) return await StartPayment(data, t, available[0]);
 
                     return await SetStep(TariffsSteps.providers);
@@ -73,7 +76,7 @@ namespace CoreBotEngine.Rooms
 
             SetText($"Тариф: {tariff.Title}\nСумма: {tariff.PriceText}\nСрок: {tariff.Days} дн.\n\nВыберите способ оплаты:");
 
-            var list = payments.ProvidersFor(Messenger).ToList();
+            var list = payments.ProvidersFor(Messenger, tariff).ToList();
             if (list.Count == 0) AddText("\n😔 Сейчас нет доступных способов оплаты.");
 
             foreach (var provider in list)
@@ -103,6 +106,7 @@ namespace CoreBotEngine.Rooms
 
             data.PaymentId = start.PaymentId;
             data.PaymentUrl = start.Url;
+            data.Hint = start.Hint;
             data.ExpiresAt = provider is IPollingPaymentProvider polling ? DateTime.UtcNow + polling.PaymentLifetime : null;
             SetData(data);
             return await SetStep(TariffsSteps.waiting);
@@ -117,7 +121,9 @@ namespace CoreBotEngine.Rooms
                 ? $"\n\n⏳ Ссылка действует до {BotTime.ToLocal(data.ExpiresAt.Value):HH:mm}"
                 : "";
 
-            SetText($"💳 Оплата\n\nПерейдите по ссылке для оплаты:\n{data.PaymentUrl}{expires}\n\n"
+            var hint = string.IsNullOrWhiteSpace(data.Hint) ? "" : "\n\n👉 " + data.Hint;
+
+            SetText($"💳 Оплата\n\nПерейдите по ссылке для оплаты:\n{data.PaymentUrl}{hint}{expires}\n\n"
                 + "Бот сам увидит оплату и напишет сюда в течение минуты. Можно и не ждать — нажмите «Проверить оплату».");
 
             if (AddButton("🔄 Проверить оплату", "check").Is)

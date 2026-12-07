@@ -120,7 +120,7 @@ namespace CoreBotEngine.Tests
         }
 
         [Fact]
-        public void UsesInlineKeyboard_OnlyTelegramNotifyWithShortActions()
+        public void UsesInlineKeyboard_OnlyNotifyWithinLimits()
         {
             static BotResponse Make(string action, bool notify)
             {
@@ -133,7 +133,9 @@ namespace CoreBotEngine.Tests
 
             Assert.True(BotSender.UsesInlineKeyboard(_user, Make("ok", notify: true)));
             Assert.False(BotSender.UsesInlineKeyboard(_user, Make("ok", notify: false)));
-            Assert.False(BotSender.UsesInlineKeyboard(vkUser, Make("ok", notify: true)));
+            Assert.True(BotSender.UsesInlineKeyboard(vkUser, Make("ok", notify: true)));
+            Assert.False(BotSender.UsesInlineKeyboard(vkUser, Make("ok", notify: false)));
+            Assert.False(BotSender.UsesInlineKeyboard(vkUser, Make(new string('a', 250), notify: true)));
             Assert.False(BotSender.UsesInlineKeyboard(_user, Make(new string('a', 65), notify: true)));
         }
     }
