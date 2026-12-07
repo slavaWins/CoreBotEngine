@@ -51,13 +51,12 @@ namespace CoreBotEngine.Payments.VkDonut
 
                 var obj = root["object"] as JsonObject;
                 var eventId = root["event_id"].Str();
-                var userId = obj?["user_id"].Long() ?? 0;
 
                 return new VkDonutEvent
                 {
                     Type = type,
                     EventId = string.IsNullOrEmpty(eventId) ? Guid.NewGuid().ToString("N") : eventId,
-                    UserId = userId > 0 ? userId : obj?["from_id"].Long() ?? 0,
+                    UserId = obj?["user_id"].Long() ?? 0,
                     Amount = Money(obj?["amount"]),
                     AmountOld = Money(obj?["amount_old"]),
                     AmountNew = Money(obj?["amount_new"]),

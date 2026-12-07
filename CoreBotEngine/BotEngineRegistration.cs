@@ -126,7 +126,6 @@ namespace CoreBotEngine
             services.AddSingleton<VkDonutDispatcher>();
             services.AddScoped<VkDonutService>();
             services.AddPaymentProvider<VkDonutRegularProvider>();
-            services.AddPaymentProvider<VkDonutOneTimeProvider>();
 
             services.AddScoped<AdminStatsService>();
 
@@ -154,11 +153,10 @@ namespace CoreBotEngine
             services.AddHostedService<BotReminderWorker>();
             services.AddHostedService<AdminStartupNotifier>();
 
-            Log.Information("[BotEngine] payments: test {Test}, tinkoff {Tinkoff}, vk donut regular {VkRegular}, one-time {VkOneTime}",
+            Log.Information("[BotEngine] payments: test {Test}, tinkoff {Tinkoff}, vk donut {VkDonut}",
                 settings.Payments.TestEnabled ? "on" : "off",
                 settings.Payments.Tinkoff.IsConfigured ? settings.Payments.Tinkoff.Mode : settings.Payments.Tinkoff.Enabled ? "НЕ НАСТРОЕН (нет ключей)" : "off",
-                settings.Payments.VkDonut.IsRegularActive ? "on" : "off",
-                settings.Payments.VkDonut.IsOneTimeActive ? "on" : "off");
+                settings.Payments.VkDonut.IsRegularActive ? "on" : "off");
 
             Log.Information("[BotEngine] player cache: {Cache}",
                 settings.Cache.Enabled ? $"on, {settings.Cache.PlayerSeconds} s (max {settings.Cache.MaxSeconds} s)" : "off");

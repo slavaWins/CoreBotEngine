@@ -39,6 +39,7 @@ namespace CoreBotEngine.Messengers.Vk
         private readonly SemaphoreSlim _authLock = new(1, 1);
         private bool _authorized;
         private ulong _groupId;
+        private string? _groupScreenName;
 
         /// <summary> Локальный файл -> загруженное вложение ВК (грузим один раз) </summary>
         private readonly ConcurrentDictionary<string, MediaAttachment> _attachments = new();
@@ -81,6 +82,52 @@ namespace CoreBotEngine.Messengers.Vk
             if (id <= 0) throw new MessengerApiException("VK: can't resolve group id from token. Set Bot__Vk__GroupId");
 
             return _groupId = (ulong)id;
+        }
+
+        /// <summary>
+        /// Ссылка, которая сразу открывает окно оформления VK Донат: https://vk.ru/{логин}?w=donut_payment-{id}.
+        /// Логин не узнали — club{id}, тоже работает.
+        /// </summary>
+        public async Task<string> GetDonutUrlAsync(CancellationToken ct = default)
+        {
+            var id = await GetGroupIdAsync(ct);
+            return BuildDonutUrl(await GetGroupScreenNameAsync(id, ct), id);
+        }
+
+        public static string BuildDonutUrl(string? screenName, ulong groupId) =>
+            $"https://vk.ru/{(string.IsNullOrWhiteSpace(screenName) ? "club" + groupId : screenName)}?w=donut_payment-{groupId}";
+
+        /// <summary> Логин (короткий адрес) сообщества. Запоминаем до перезапуска. null — узнать не удалось </summary>
+        private async Task<string?> GetGroupScreenNameAsync(ulong groupId, CancellationToken ct)
+        {
+            if (_groupScreenName != null) return _groupScreenName;
+
+            try
+            {
+                using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["group_id"] = groupId.ToString(),
+                    ["access_token"] = settings.Token,
+                    ["v"] = ApiVersion,
+                });
+                var http = httpFactory.CreateClient();
+                using var resp = await http.PostAsync("https://api.vk.com/method/groups.getById", content, ct);
+                var node = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct));
+
+                // 5.199 — { groups: [...] }, в старых версиях — сразу массив
+                var response = node?["response"];
+                var groups = response as JsonArray ?? response?["groups"] as JsonArray;
+                var name = groups?.FirstOrDefault()?["screen_name"].Str();
+
+                if (!string.IsNullOrWhiteSpace(name)) return _groupScreenName = name;
+                Log.Warning("[VK] can't get group screen name: {Err}", node?["error"]?["error_msg"].Str() ?? "empty");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log.Warning("[VK] can't get group screen name: {Err}", ex.Message);
+            }
+
+            return null;
         }
 
         public async Task<string?> SendAsync(string chatId, BotOutgoingMessage message, CancellationToken ct = default)

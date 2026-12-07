@@ -270,12 +270,13 @@ if (!await moderation.IsAllowedAsync(clanName)) ...                  // когд
 ```json
 "VkDonut": {
   "Enabled": true,
-  "Regular": { "Enabled": true, "Url": "" },        // пусто — https://vk.com/donut/club{id}
-  "OneTime": { "Enabled": true, "PostUrl": "https://vk.com/wall-1_2", "EventTypes": [] }
+  "Regular": { "Enabled": true, "Title": "💛 VK Донат (ежемесячно)" }
 }
 ```
 
-В сообществе: Монетизация → VK Донат → «Регулярная поддержка» и «Разовые донаты»;
+Ссылку на окно оплаты бот собирает сам: `https://vk.ru/{логин}?w=donut_payment-{id}` (`VkClient.GetDonutUrlAsync`).
+
+В сообществе: Монетизация → VK Донат → «Регулярная поддержка»;
 Управление → Работа с API → Long Poll API → Типы событий → все события VK Донат.
 
 - **Регулярная поддержка** (`vk_donut`): `donut_subscription_create` / `prolonged` — выдать / продлить подписку,
@@ -286,8 +287,7 @@ if (!await moderation.IsAllowedAsync(clanName)) ...                  // когд
 - Отменить подписку из бота нельзя (нет API) — «💳 Подписка» показывает, где это сделать в ВК (`ManualCancelText`).
 - Работаем только по событиям. Срок вышел, а `prolonged` не пришло — ждём ещё день (`RenewalGrace`), потом закрываем.
   Событие, пришедшее при выключенном боте, теряется.
-- **Разовый донат** (`vk_donut_once`): в документации ВК нет события о нём. Способ оплаты скрыт, пока в `EventTypes`
-  не указан тип события. Узнать его: ВК → «🛠 Админка» → «🧪 VK Донат» (`VkDonutTestRoom`) — отправить донат и посмотреть, что пришло.
+- Какие события пришли и чем закончились: ВК → «🛠 Админка» → «🧪 VK Донат» (`VkDonutTestRoom`).
 
 ## Выбор способа оплаты
 

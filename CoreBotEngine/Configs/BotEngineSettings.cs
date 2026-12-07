@@ -115,7 +115,7 @@ namespace CoreBotEngine.Configs
         /// <summary> Эквайринг Т-Банка (demo / prod) </summary>
         public TinkoffSettings Tinkoff { get; set; } = new();
 
-        /// <summary> VK Донат: регулярная поддержка и разовые донаты (только ВК) </summary>
+        /// <summary> VK Донат: регулярная поддержка (только ВК) </summary>
         public VkDonutSettings VkDonut { get; set; } = new();
     }
 

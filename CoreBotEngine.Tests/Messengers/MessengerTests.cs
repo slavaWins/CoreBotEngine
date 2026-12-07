@@ -62,6 +62,13 @@ namespace CoreBotEngine.Tests
         }
 
         [Fact]
+        public void Vk_DonutUrl()
+        {
+            Assert.Equal("https://vk.ru/mygroup?w=donut_payment-123", VkClient.BuildDonutUrl("mygroup", 123));
+            Assert.Equal("https://vk.ru/club123?w=donut_payment-123", VkClient.BuildDonutUrl(null, 123));
+        }
+
+        [Fact]
         public void Vk_MapCallback()
         {
             var msg = VkClient.MapCallback("""

@@ -18,7 +18,7 @@ namespace CoreBotEngine.Payments.VkDonut
             if (ev == null) return;
 
             // сырое событие о деньгах — всегда в лог: по нему можно восстановить оплату руками
-            if (ev.Type.StartsWith(VkDonutEventTypes.Prefix, StringComparison.Ordinal) || settings.IsOneTimeEvent(ev.Type))
+            if (ev.Type.StartsWith(VkDonutEventTypes.Prefix, StringComparison.Ordinal))
             {
                 Log.Information("[VkDonut] event {Raw}", ev.Raw);
             }
@@ -41,8 +41,7 @@ namespace CoreBotEngine.Payments.VkDonut
     }
 
     /// <summary>
-    /// Донаты -> подписки бота. Регулярная поддержка на любую сумму — максимальный тариф (VkDonutRegularProvider.TopTariff),
-    /// разовый донат — самый дорогой тариф, на который хватает суммы.
+    /// Донаты -> подписки бота. Регулярная поддержка на любую сумму — максимальный тариф (VkDonutRegularProvider.TopTariff).
     /// </summary>
     public class VkDonutService(
         VkDonutSettings settings,
@@ -57,18 +56,13 @@ namespace CoreBotEngine.Payments.VkDonut
         /// <summary> Обработать событие. Вернёт короткий итог для журнала </summary>
         public async Task<string> HandleAsync(VkDonutEvent ev, CancellationToken ct = default)
         {
-            if (settings.IsOneTimeActive && settings.IsOneTimeEvent(ev.Type))
-            {
-                return await PaidAsync(ev, VkDonutOneTimeProvider.ProviderKey, ct);
-            }
-
             if (!settings.IsRegularActive) return "не обработано";
 
             switch (ev.Type)
             {
                 case VkDonutEventTypes.Create:
                 case VkDonutEventTypes.Prolonged:
-                    return await PaidAsync(ev, VkDonutRegularProvider.ProviderKey, ct);
+                    return await PaidAsync(ev, ct);
 
                 case VkDonutEventTypes.Cancelled:
                 case VkDonutEventTypes.Expired:
@@ -82,30 +76,17 @@ namespace CoreBotEngine.Payments.VkDonut
             }
         }
 
-        /// <summary> Пришли деньги: оформление, продление или разовый донат </summary>
-        private async Task<string> PaidAsync(VkDonutEvent ev, string providerKey, CancellationToken ct)
+        /// <summary> Пришли деньги: оформление или продление </summary>
+        private async Task<string> PaidAsync(VkDonutEvent ev, CancellationToken ct)
         {
+            var tariff = VkDonutRegularProvider.TopTariff(tariffs.All);
+            if (tariff == null) return "в боте нет месячного тарифа";
+
             var user = await GetUserAsync(ev, ct);
             if (user == null) return "нет user_id";
 
-            var pending = await payments.FindPendingAsync(user.Id, providerKey, ct);
-            var tariff = providerKey == VkDonutRegularProvider.ProviderKey
-                ? VkDonutRegularProvider.TopTariff(tariffs.All)
-                : PickTariff(SupportedTariffs(providerKey), ev.Amount, pending?.TariffKey);
-
-            if (tariff == null)
-            {
-                Log.Warning("[VkDonut] user #{UserId}: no tariff for {Amount} RUB ({Provider})", user.Id, ev.Amount, providerKey);
-
-                var min = SupportedTariffs(providerKey).OrderBy(x => x.Price).FirstOrDefault();
-                await notifier.SendTextAsync(user.Id,
-                    $"💛 Спасибо за донат {MoneyFormat.Format(ev.Amount, "RUB")}!"
-                    + (min != null ? $"\nПодписка в боте включается от {min.PriceText}, поэтому сейчас она не активирована." : ""), ct);
-
-                return "нет подходящего тарифа";
-            }
-
-            var accepted = await payments.AcceptExternalAsync(user.Id, tariff, ev.Amount, providerKey, ev.EventId, pending, ct: ct);
+            var pending = await payments.FindPendingAsync(user.Id, VkDonutRegularProvider.ProviderKey, ct);
+            var accepted = await payments.AcceptExternalAsync(user.Id, tariff, ev.Amount, VkDonutRegularProvider.ProviderKey, ev.EventId, pending, ct: ct);
             return accepted ? $"✅ тариф «{tariff.Title}» выдан юзеру #{user.Id}" : "повтор, уже засчитано";
         }
 
@@ -176,19 +157,6 @@ namespace CoreBotEngine.Payments.VkDonut
 
             return (await users.FindOrCreateAsync(msg, hub.Get(EMessenger.Vk), options.HomeRoom!.Name, ct)).User;
         }
-
-        private List<TariffConfig> SupportedTariffs(string providerKey)
-        {
-            var provider = payments.GetProvider(providerKey);
-            return tariffs.All.Where(t => provider == null || provider.IsSupportedTariff(t)).ToList();
-        }
-
-        /// <summary> Самый дорогой тариф, на который хватает суммы. При равной цене — тот, который юзер выбрал в боте </summary>
-        public static TariffConfig? PickTariff(IEnumerable<TariffConfig> list, decimal amount, string? preferredKey = null)
-            => list.Where(t => t.Price > 0 && t.Price <= amount)
-                .OrderByDescending(t => t.Price)
-                .ThenByDescending(t => string.Equals(t.Key, preferredKey, StringComparison.OrdinalIgnoreCase))
-                .FirstOrDefault();
 
         public static bool IsRub(TariffConfig tariff) => string.Equals(tariff.Currency, "RUB", StringComparison.OrdinalIgnoreCase);
     }

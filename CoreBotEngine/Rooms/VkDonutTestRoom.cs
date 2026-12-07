@@ -8,7 +8,7 @@ using System.Text;
 namespace CoreBotEngine.Rooms
 {
     /// <summary>
-    /// Проверка VK Доната (админ, только ВК): ссылка на разовый донат и регулярную поддержку + какие события прислал Long Poll.
+    /// Проверка VK Доната (админ, только ВК): ссылка на оформление + какие события прислал Long Poll.
     /// Открывается из "🛠 Админка".
     /// </summary>
     public class VkDonutTestRoom(VkDonutSettings settings, VkClient vk, VkDonutJournal journal) : BaseRoom
@@ -22,16 +22,8 @@ namespace CoreBotEngine.Rooms
 
             var sb = new StringBuilder("🧪 Проверка VK Доната\n");
 
-            sb.Append("\n1️⃣ Разовый донат (от 50 ₽, деньги настоящие)\n");
-            sb.Append(string.IsNullOrWhiteSpace(settings.OneTime.PostUrl)
-                ? "⚠️ Укажите пост: Bot:Payments:VkDonut:OneTime:PostUrl"
-                : $"{settings.OneTime.PostUrl}\nПод постом: «⋯» → «Отправить донат». Потом вернитесь и нажмите «🔄 Обновить».");
-            sb.Append("\nСпособ оплаты в тарифах: ").Append(settings.IsOneTimeActive
-                ? "включён"
-                : "скрыт, пока не заданы PostUrl и EventTypes");
-
-            sb.Append("\n\n2️⃣ Регулярная поддержка\n");
-            sb.Append(settings.IsRegularActive ? await VkDonutRegularProvider.GetUrlAsync(settings, vk, Ct) : "выключена");
+            sb.Append("\nОформить, сменить сумму, отменить и вернуть (деньги настоящие):\n");
+            sb.Append(settings.IsRegularActive ? await vk.GetDonutUrlAsync(Ct) : "выключено");
 
             sb.Append("\n\n📥 Последние события сообщества (с запуска бота):");
 

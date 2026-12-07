@@ -51,7 +51,7 @@ namespace CoreBotEngine.Tests
         [Fact]
         public void Parse_UnknownEvent_AndGarbage()
         {
-            var ev = VkDonutEvent.Parse("""{"type":"something_new","object":{"from_id":7,"amount":50.5}}""");
+            var ev = VkDonutEvent.Parse("""{"type":"something_new","object":{"user_id":7,"amount":50.5}}""");
             Assert.NotNull(ev);
             Assert.Equal(7, ev.UserId);
             Assert.Equal(50.5m, ev.Amount);
@@ -60,25 +60,6 @@ namespace CoreBotEngine.Tests
             Assert.Null(VkDonutEvent.Parse("не json"));
             Assert.Null(VkDonutEvent.Parse("{}"));
             Assert.Null(VkDonutEvent.Parse(null));
-        }
-
-        [Theory]
-        [InlineData(50, null)]
-        [InlineData(199, "premium")]
-        [InlineData(498, "premium")]
-        [InlineData(1000, "vip")]
-        public void PickTariff_MostExpensiveAffordable(int amount, string? expected)
-            => Assert.Equal(expected, VkDonutService.PickTariff(new[] { Premium, Vip }, amount)?.Key);
-
-        [Fact]
-        public void OneTime_HiddenUntilEventTypeKnown()
-        {
-            var s = new VkDonutSettings { Enabled = true };
-            s.OneTime.PostUrl = "https://vk.com/wall-1_2";
-            Assert.False(s.IsOneTimeActive);
-
-            s.OneTime.EventTypes.Add("some_event");
-            Assert.True(s.IsOneTimeActive);
         }
 
         /// <summary> Реальное событие: id и суммы приходят дробными </summary>
