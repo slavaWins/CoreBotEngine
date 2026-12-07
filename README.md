@@ -34,6 +34,7 @@ builder.Services.AddBotSeed<MySeed>();             // при необходим�
 | `Payments/` | тарифы, `IPaymentProvider`, `PaymentService`, `SubscriptionService` |
 | `Data/` | модели `bot_*`, репозитории, сиды |
 | `Admin/` | статистика для админки |
+| `Analytics/` | счётчики событий по дням: `AnalyticsService`, отчёт для админки |
 
 Рум движка можно переопределить: создай в боте класс с тем же именем (например `TariffsRoom`) — будет использован он.
 
@@ -64,8 +65,8 @@ BotFormat.Duration(TimeSpan.FromSeconds(65)); // "1 мин 5 с" (7 с, 2 ч 5 �
 - Слоты (`NotifySlots.Main` по умолчанию): в каждом слоте помнится своё сообщение. Экраны настроек/оплаты
   обычные — их notify не затирает.
 - "Давнее" — `Bot:Notify`: старше `EditMaxAgeMinutes` или после него в чате больше `EditMaxMessagesAfter` сообщений.
-- Хранится в памяти и в таблице `bot_notify_messages`: после рестарта запись поднимается из БД, сколько сообщений было
-  после неё — считается по логу `bot_messages`, так что таймеры продолжают править то же сообщение. ТГ правит до 48 ч,
+- Хранится в памяти и в таблице `bot_notify_messages`: после рестарта запись поднимается из БД, и таймеры
+  продолжают править то же сообщение (сообщения в чате до рестарта в `EditMaxMessagesAfter` не считаются). ТГ правит до 48 ч,
   ВК — до 24 ч (старше 48 ч записи удаляются). Новое поле движка — в боте нужна миграция.
 - **ТГ:** сообщение с нижней (reply) клавиатурой ТГ редактировать не даёт ("message can't be edited"), поэтому ответ рума
   с `AsNotify` уходит в ТГ с **inline-кнопками** под сообщением (нажатие — callback с action), при правке кнопки
@@ -135,6 +136,34 @@ var title = PlanTitle(ESubscriptionPlan.Plan2);                                 
 
 Запретить напоминание отдельным юзерам (выключил уведомления и т.п.) — `IBotReminderFilter` в боте:
 `builder.Services.AddReminderFilter<MyFilter>()`. Новое поле `ReminderSentAt` — в боте нужна миграция.
+
+## Аналитика (`Analytics/`)
+
+Счётчики событий по дням. В БД одна строка на ключ и день (`bot_analytics`), переписка и отдельные события не хранятся.
+
+```csharp
+public class MyRoom(AnalyticsService analytics) : BaseRoom   // в любой рум, сервис или воркер
+
+analytics.Increment("chest.open");                           // +1 за сегодня (день — по Bot:UtcOffsetHours)
+analytics.Increment("coins.spent", 150);
+
+var rows = await analytics.GetAsync("chest.open", days: 30);             // по дням: row.Day, row.Value
+var may = await analytics.GetAsync("chest.open", new DateOnly(2026, 5, 1), new DateOnly(2026, 5, 31));
+```
+
+`Increment` в БД не ходит: копит в памяти, `AnalyticsWorker` сохраняет раз в 10 секунд и при остановке бота.
+Упал процесс — теряется не больше последних 10 секунд.
+
+Отчёт — «🛠 Админка» → «📈 Аналитика» (7 / 30 / 60 дней). Онлайн считается по `bot_users.LastActivityAt`. Название метрики:
+`o.AnalyticsMetrics.Add(new("chest.open", "Открыли ящик"))` в `AddBotEngine`. Без названия ключ появится в отчёте сам, когда будут данные.
+
+Движок пишет: `user.reg` (новый игрок), `user.back.day` (был раньше и зашёл в новый день, раз в день на игрока),
+`vk.longpoll.restart`. Воронка в админке — отдельно, по `bot_events` (`TrackAsync`, один раз на юзера).
+
+## Сообщение админу о запуске (`AdminStartupNotifier`)
+
+После старта бот пишет админам из `Bot:Admins` «✅ Бот «APP_NAME» запущен» и время. Сначала в ТГ, в ВК — только если в ТГ
+никому не доставлено. Админ должен хоть раз написать боту. Выключить — `Bot:Admins:NotifyOnStart = false`.
 
 ## Локальное время игрока (`LocalTimeRoom`)
 
@@ -226,6 +255,8 @@ if (!await moderation.IsAllowedAsync(clanName)) ...                  // когд
 **Сертификаты.** `securepay.tinkoff.ru` работает на сертификате Минцифры (Russian Trusted CA), которого нет
 в хранилищах Windows/Linux. Они лежат в `Certs/Tinkoff`, при сборке копируются в `{папка бота}/Certs/Tinkoff`
 и используются только для запросов к банку (в систему ничего не ставится). Другая папка — `Tinkoff:CertsDir`.
+
+Доступен один способ оплаты — шаг «Выберите способ оплаты» пропускается, после выбора тарифа сразу открывается оплата.
 
 Свою платёжку без вебхуков можно сделать так же: реализовать `IPollingPaymentProvider` — воркер подхватит её сам.
 

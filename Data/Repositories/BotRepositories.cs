@@ -143,40 +143,6 @@ namespace CoreBotEngine.Data.Repositories
     {
     }
 
-    public class BotMessageLogRepository(IDbContextFactory<BotEngineContextBase> contextFactory)
-        : BaseRepositoryDi<BotEngineContextBase, BotMessageLogModel>(contextFactory)
-    {
-        public async Task LogAsync(BotUserModel user, EMessageDirection direction, string? text, string? action)
-        {
-            try
-            {
-                text ??= "";
-                if (text.Length > 2000) text = text[..2000];
-                if (action != null && action.Length > 256) action = action[..256];
-
-                await CreateAsync(new BotMessageLogModel
-                {
-                    BotUserId = user.Id,
-                    Messenger = user.Messenger,
-                    Direction = direction,
-                    Text = text,
-                    Action = string.IsNullOrEmpty(action) ? null : action,
-                });
-
-                // лог не держим в трекере, он только растёт
-                GetDbContext().ChangeTracker.Clear();
-            }
-            catch (Exception ex)
-            {
-                Log.Warning("[MessageLog] {Err}", ex.Message);
-            }
-        }
-
-        /// <summary> Сколько сообщений (и юзера, и бота) было в чате после момента — чтобы понять, уехало ли notify вверх </summary>
-        public Task<int> CountAfterAsync(long botUserId, DateTime afterUtc, CancellationToken ct = default)
-            => GetDbSet().AsNoTracking().CountAsync(x => x.BotUserId == botUserId && x.CreatedAt > afterUtc, ct);
-    }
-
     /// <summary> Notify-сообщения в БД — переживают рестарт (см. NotifyMessageStore) </summary>
     public class BotNotifyMessageRepository(IDbContextFactory<BotEngineContextBase> contextFactory)
         : BaseRepositoryDi<BotEngineContextBase, BotNotifyMessageModel>(contextFactory)

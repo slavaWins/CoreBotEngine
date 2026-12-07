@@ -1,3 +1,4 @@
+using CoreBotEngine.Analytics;
 using CoreBotEngine.Engine;
 using System.Threading.Channels;
 using VkNet.Model;
@@ -11,7 +12,7 @@ namespace CoreBotEngine.Messengers.Vk
     /// Сообщения -> Сообщения сообщества: Включены; Настройки для бота -> Возможности ботов: Включены.
     /// Ключ доступа с правами: управление сообществом, сообщения, фотографии, документы.
     /// </summary>
-    public class VkLongPollService(VkClient client, VkSettings settings, BotUpdateDispatcher dispatcher) : BackgroundService
+    public class VkLongPollService(VkClient client, VkSettings settings, BotUpdateDispatcher dispatcher, AnalyticsService analytics) : BackgroundService
     {
         private const int MaxErrorsInRow = 3;
 
@@ -97,6 +98,9 @@ namespace CoreBotEngine.Messengers.Vk
                 {
                     Log.Error(ex, "[VK] long poll stopped");
                 }
+
+                if (stoppingToken.IsCancellationRequested) break;
+                analytics.Increment(AnalyticsKeys.VkLongPollRestart);
 
                 var delay = TimeSpan.FromSeconds(10);
                 if (accessDenied)

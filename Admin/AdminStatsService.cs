@@ -26,8 +26,6 @@ namespace CoreBotEngine.Admin
         public decimal Payments30dSum { get; set; }
         public decimal PaymentsTotalSum { get; set; }
         public int PaymentsPending24h { get; set; }
-
-        public int MessagesInToday { get; set; }
     }
 
     public record FunnelStep(string Title, int Count);
@@ -58,7 +56,6 @@ namespace CoreBotEngine.Admin
         BotUserRepository users,
         SubscriptionRepository subs,
         PaymentRepository payments,
-        BotMessageLogRepository messages,
         BotEventRepository events)
     {
         /// <summary>
@@ -130,9 +127,6 @@ namespace CoreBotEngine.Admin
                 PaymentsTotalSum = await p.SumAsync(x => x.Amount, ct),
                 PaymentsPending24h = await payments.GetDbSet().AsNoTracking()
                     .CountAsync(x => x.Status == EPaymentStatus.Pending && x.CreatedAt >= h24, ct),
-
-                MessagesInToday = await messages.GetDbSet().AsNoTracking()
-                    .CountAsync(x => x.Direction == EMessageDirection.In && x.CreatedAt >= today, ct),
             };
 
             res.UsersByMessenger = await u.GroupBy(x => x.Messenger)

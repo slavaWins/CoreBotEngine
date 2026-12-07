@@ -35,8 +35,8 @@ namespace CoreBotEngine.Engine
         }
     }
 
-    /// <summary> Отправка ответа юзеру + лог. Notify-сообщения: правка последнего или новое </summary>
-    public class BotSender(MessengerHub hub, BotMessageLogRepository logs, NotifyMessageStore notifyStore)
+    /// <summary> Отправка ответа юзеру. Notify-сообщения: правка последнего или новое </summary>
+    public class BotSender(MessengerHub hub, NotifyMessageStore notifyStore)
     {
         /// <summary> Ответ рума. Если рум пометил ответ Response.AsNotify(slot) — запомним его как notify-сообщение </summary>
         public async Task<bool> SendAsync(BotUserModel user, BotResponse response, CancellationToken ct = default)
@@ -159,7 +159,6 @@ namespace CoreBotEngine.Engine
             {
                 var messageId = await client.SendAsync(user.ChatId, message, ct);
                 notifyStore.OnChatMessage(user.Id);
-                await logs.LogAsync(user, EMessageDirection.Out, message.Text, null);
                 return (true, messageId);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

@@ -1,3 +1,4 @@
+using CoreBotEngine.Analytics;
 using System.Reflection;
 
 namespace CoreBotEngine.Engine
@@ -9,6 +10,17 @@ namespace CoreBotEngine.Engine
 
         /// <summary> Сборки с румами. Сборка движка добавляется последней, так что бот может переопределить рум движка классом с тем же именем </summary>
         public List<Assembly> RoomAssemblies { get; } = new();
+
+        /// <summary>
+        /// Метрики отчёта "📈 Аналитика" в админке, в этом порядке. Бот добавляет свои:
+        ///   o.AnalyticsMetrics.Add(new("notifyDisable", "Отписка от уведомлений"));
+        /// </summary>
+        public List<AnalyticsMetric> AnalyticsMetrics { get; } =
+        [
+            new(AnalyticsKeys.UserReg, "Новые игроки"),
+            new(AnalyticsKeys.UserBackDay, "Игрок вернулся в другой день"),
+            new(AnalyticsKeys.VkLongPollRestart, "Перезапуск longpoll ВК"),
+        ];
     }
 
     /// <summary> Имя класса рума -> тип </summary>

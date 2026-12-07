@@ -1,5 +1,6 @@
 using CoreBotEngine.Admin;
 using CoreBotEngine.Ai;
+using CoreBotEngine.Analytics;
 using CoreBotEngine.Images;
 using CoreBotEngine.Commons;
 using CoreBotEngine.Configs;
@@ -72,7 +73,6 @@ namespace CoreBotEngine
             services.AddScoped<BotUserRepository>();
             services.AddScoped<SubscriptionRepository>();
             services.AddScoped<PaymentRepository>();
-            services.AddScoped<BotMessageLogRepository>();
             services.AddScoped<BotSettingsRepository>();
             services.AddScoped<BotEventRepository>();
             services.AddScoped<PlayerSaveRepository>();
@@ -121,6 +121,11 @@ namespace CoreBotEngine
 
             services.AddScoped<AdminStatsService>();
 
+            // Аналитика: analytics.Increment("user.reg") -> bot_analytics
+            services.AddSingleton<AnalyticsService>();
+            services.AddScoped<AnalyticsRepository>();
+            services.AddScoped<AnalyticsReport>();
+
             // AI (proxyapi.ru) и склейка картинок
             services.AddSingleton(settings.Ai);
             services.AddHttpClient(AiModelService.HttpName, c => c.Timeout = TimeSpan.FromSeconds(settings.Ai.TimeoutSeconds));
@@ -129,7 +134,8 @@ namespace CoreBotEngine
             services.AddScoped<ProfileService>();
             services.AddSingleton<ImageComposer>();
 
-            // Фоновые
+            // Фоновые. AnalyticsWorker — первым: останавливаются в обратном порядке, и он сохранит события остальных
+            services.AddHostedService<AnalyticsWorker>();
             services.AddHostedService<TelegramPollingService>();
             services.AddHostedService<VkLongPollService>();
             services.AddHostedService<SubscriptionExpireWorker>();
@@ -137,6 +143,7 @@ namespace CoreBotEngine
             services.AddHostedService<TimedActionWorker>();
             services.AddHostedService<BotSeedService>();
             services.AddHostedService<BotReminderWorker>();
+            services.AddHostedService<AdminStartupNotifier>();
 
             Log.Information("[BotEngine] payments: test {Test}, tinkoff {Tinkoff}",
                 settings.Payments.TestEnabled ? "on" : "off",

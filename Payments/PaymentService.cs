@@ -60,7 +60,8 @@ namespace CoreBotEngine.Payments
                 return new PaymentStartResult
                 {
                     PaymentId = payment.Id,
-                    Error = "😔 Не получилось создать платёж. Попробуйте чуть позже или выберите другой способ оплаты.",
+                    Error = "😔 Не получилось создать платёж. Попробуйте чуть позже"
+                        + (ProvidersFor(user.Messenger).Count() > 1 ? " или выберите другой способ оплаты." : "."),
                 };
             }
 

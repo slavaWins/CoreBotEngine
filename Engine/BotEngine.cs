@@ -1,3 +1,5 @@
+using CoreBotEngine.Analytics;
+using CoreBotEngine.Commons;
 using CoreBotEngine.Configs;
 using CoreBotEngine.Data.Models;
 using CoreBotEngine.Data.Repositories;
@@ -20,7 +22,7 @@ namespace CoreBotEngine.Engine
         RoomRegistry rooms,
         TariffCatalog tariffs,
         BotUserRepository users,
-        BotMessageLogRepository logs,
+        AnalyticsService analytics,
         BotEventRepository events,
         PlayerSaveService saves,
         BotNotifier notifier,
@@ -52,6 +54,8 @@ namespace CoreBotEngine.Engine
             var (user, isNew) = await users.FindOrCreateAsync(msg, client, HomeRoomName, ct);
             if (user.IsBlocked) return;
 
+            TrackVisit(user, isNew);
+
             // сообщение юзера тоже "сдвигает" notify-сообщения вверх
             notifyStore.OnChatMessage(user.Id);
 
@@ -64,8 +68,6 @@ namespace CoreBotEngine.Engine
                 RawText = msg.Text,
             };
             ResolveAction(user, msg, request);
-
-            await logs.LogAsync(user, EMessageDirection.In, msg.Text, request.Action);
 
             var session = new BotSession
             {
@@ -114,6 +116,19 @@ namespace CoreBotEngine.Engine
             await users.UpdateAsync(user);
 
             await sender.SendAsync(user, response, ct);
+        }
+
+        /// <summary> Аналитика: новый игрок / был раньше и зашёл в новый день (LastActivityAt ещё от прошлого сообщения) </summary>
+        private void TrackVisit(BotUserModel user, bool isNew)
+        {
+            if (isNew)
+            {
+                analytics.Increment(AnalyticsKeys.UserReg);
+            }
+            else if (user.LastActivityAt != null && DateOnly.FromDateTime(BotTime.ToLocal(user.LastActivityAt.Value)) < BotTime.LocalToday)
+            {
+                analytics.Increment(AnalyticsKeys.UserBackDay);
+            }
         }
 
         /// <summary>

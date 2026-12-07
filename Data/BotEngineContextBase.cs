@@ -1,3 +1,4 @@
+using CoreBotEngine.Analytics;
 using CoreBotEngine.Data.Models;
 using CoreBotEngine.Engine;
 using CoreBotEngine.Saves;
@@ -23,9 +24,9 @@ namespace CoreBotEngine.Data
         public DbSet<BotUserModel> bot_users { get; set; } = null!;
         public DbSet<SubscriptionModel> bot_subscriptions { get; set; } = null!;
         public DbSet<PaymentModel> bot_payments { get; set; } = null!;
-        public DbSet<BotMessageLogModel> bot_messages { get; set; } = null!;
         public DbSet<SettingsModel> bot_settings { get; set; } = null!;
         public DbSet<BotEventModel> bot_events { get; set; } = null!;
+        public DbSet<AnalyticsModel> bot_analytics { get; set; } = null!;
         public DbSet<PlayerSaveModel> bot_player_saves { get; set; } = null!;
         public DbSet<TimedActionModel> bot_timed_actions { get; set; } = null!;
         public DbSet<BotNotifyMessageModel> bot_notify_messages { get; set; } = null!;

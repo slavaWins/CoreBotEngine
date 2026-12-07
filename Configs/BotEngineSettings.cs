@@ -74,6 +74,9 @@ namespace CoreBotEngine.Configs
         /// <summary> id пользователей ВК (from_id) </summary>
         public List<string> Vk { get; set; } = new();
 
+        /// <summary> Писать админам "✅ Бот запущен" при старте: в ТГ, а если там не доставлено — в ВК </summary>
+        public bool NotifyOnStart { get; set; } = true;
+
         public bool IsAdmin(EMessenger messenger, string externalUserId)
         {
             var list = messenger == EMessenger.Telegram ? Telegram : Vk;

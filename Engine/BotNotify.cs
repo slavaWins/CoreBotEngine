@@ -30,8 +30,8 @@ namespace CoreBotEngine.Engine
 
     /// <summary>
     /// Помнит последнее notify-сообщение юзера (по слотам) и сколько сообщений было в чате после него.
-    /// В памяти + в БД (bot_notify_messages): после рестарта бота запись поднимается из БД, а сколько сообщений было
-    /// после неё — считается по логу bot_messages. Так таймеры продолжают править то же сообщение.
+    /// В памяти + в БД (bot_notify_messages): после рестарта бота запись поднимается из БД, и таймеры продолжают править
+    /// то же сообщение. Сообщения в чате считаются только в памяти, поэтому те, что были до рестарта, не учитываются.
     /// </summary>
     public class NotifyMessageStore(NotifySettings settings, IServiceScopeFactory scopeFactory)
     {
@@ -145,9 +145,6 @@ namespace CoreBotEngine.Engine
                 var row = await scope.ServiceProvider.GetRequiredService<BotNotifyMessageRepository>().FindAsync(botUserId, slot);
                 if (row == null || DateTime.UtcNow - row.SentAt > KeepInDb) return null;
 
-                // сколько сообщений было в чате после него — по логу (счётчик в памяти после рестарта пустой)
-                var after = await scope.ServiceProvider.GetRequiredService<BotMessageLogRepository>().CountAfterAsync(botUserId, row.SentAt);
-
                 BotKeyboard? kb = null;
                 if (!string.IsNullOrEmpty(row.InlineKeyboardJson))
                 {
@@ -155,7 +152,8 @@ namespace CoreBotEngine.Engine
                     catch { kb = null; }
                 }
 
-                e = new Entry(row.MessageId, row.SentAt, Counter(botUserId) - after, kb);
+                // отправлено до рестарта: после него в чате — всё, что насчитали с запуска (счётчик стартует с 0)
+                e = new Entry(row.MessageId, row.SentAt, 0, kb);
 
                 // пока ходили в БД, могли прислать новое — его не затираем
                 return _last.GetOrAdd(key, e);

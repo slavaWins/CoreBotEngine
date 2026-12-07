@@ -23,7 +23,7 @@ namespace CoreBotEngine.Rooms
         public DateTime? ExpiresAt { get; set; }
     }
 
-    /// <summary> Выбор тарифа -> выбор платёжки -> оплата </summary>
+    /// <summary> Выбор тарифа -> выбор платёжки (если она одна — шаг пропускается) -> оплата </summary>
     public class TariffsRoom(TariffCatalog tariffs, PaymentService payments) : BaseRoomEnum<TariffsSteps>
     {
         public override async Task<BotResponse> HandleAsync()
@@ -46,7 +46,13 @@ namespace CoreBotEngine.Rooms
 
                 if (AddButton($"{t.Title} — {t.PriceText}", "tariff:" + t.Key).Is)
                 {
-                    SetData(new TariffsRoomData { TariffKey = t.Key });
+                    var data = new TariffsRoomData { TariffKey = t.Key };
+                    SetData(data);
+
+                    // Способ оплаты один — выбирать нечего, сразу к оплате. Ошибка — остаёмся на списке тарифов
+                    var available = payments.ProvidersFor(Messenger).ToList();
+                    if (available.Count == 1) return await StartPayment(data, t, available[0]);
+
                     return await SetStep(TariffsSteps.providers);
                 }
             }
@@ -74,19 +80,7 @@ namespace CoreBotEngine.Rooms
             {
                 if (AddButton(provider.Title, "pay:" + provider.Key).Is)
                 {
-                    var start = await payments.StartAsync(User, tariff, provider, Ct);
-                    if (!start.IsSuccess) return await Refresh(start.Error);
-
-                    if (!string.IsNullOrEmpty(start.RedirectRoom))
-                    {
-                        return await SetRoom(start.RedirectRoom, 0, new PaymentRoomData { PaymentId = start.PaymentId });
-                    }
-
-                    data.PaymentId = start.PaymentId;
-                    data.PaymentUrl = start.Url;
-                    data.ExpiresAt = provider is IPollingPaymentProvider polling ? DateTime.UtcNow + polling.PaymentLifetime : null;
-                    SetData(data);
-                    return await SetStep(TariffsSteps.waiting);
+                    return await StartPayment(data, tariff, provider);
                 }
             }
 
@@ -94,6 +88,24 @@ namespace CoreBotEngine.Rooms
             if (AddButton("⬅️ Назад", "back").Is) return await SetStep(TariffsSteps.list);
 
             return Response;
+        }
+
+        /// <summary> Создать платёж и открыть экран оплаты. Не получилось — перерисовать текущий шаг с ошибкой </summary>
+        private async Task<BotResponse> StartPayment(TariffsRoomData data, TariffConfig tariff, IPaymentProvider provider)
+        {
+            var start = await payments.StartAsync(User, tariff, provider, Ct);
+            if (!start.IsSuccess) return await Refresh(start.Error);
+
+            if (!string.IsNullOrEmpty(start.RedirectRoom))
+            {
+                return await SetRoom(start.RedirectRoom, 0, new PaymentRoomData { PaymentId = start.PaymentId });
+            }
+
+            data.PaymentId = start.PaymentId;
+            data.PaymentUrl = start.Url;
+            data.ExpiresAt = provider is IPollingPaymentProvider polling ? DateTime.UtcNow + polling.PaymentLifetime : null;
+            SetData(data);
+            return await SetStep(TariffsSteps.waiting);
         }
 
         private async Task<BotResponse> Waiting()

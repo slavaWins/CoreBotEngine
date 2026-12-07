@@ -1,4 +1,5 @@
 using CoreBotEngine.Admin;
+using CoreBotEngine.Analytics;
 using CoreBotEngine.Commons;
 using CoreBotEngine.Engine;
 using CoreBotEngine.Messengers;
@@ -13,16 +14,20 @@ namespace CoreBotEngine.Rooms
         payments,
         users,
         funnel,
+        analytics,
     }
 
     public class AdminRoomData
     {
         /// <summary> Период воронки: 0 — сегодня, 6 — 7 дней, 29 — 30 дней </summary>
         public int FunnelDaysBack { get; set; }
+
+        /// <summary> Период аналитики, дней </summary>
+        public int AnalyticsDays { get; set; } = 30;
     }
 
     /// <summary> Админка. Доступна только id из Bot:Admins </summary>
-    public class AdminRoom(AdminStatsService stats, TariffCatalog tariffs) : BaseRoomEnum<AdminSteps>
+    public class AdminRoom(AdminStatsService stats, TariffCatalog tariffs, AnalyticsReport analytics) : BaseRoomEnum<AdminSteps>
     {
         public override async Task<BotResponse> HandleAsync()
         {
@@ -31,6 +36,7 @@ namespace CoreBotEngine.Rooms
             if (StepIs(AdminSteps.payments)) return await Payments();
             if (StepIs(AdminSteps.users)) return await Users();
             if (StepIs(AdminSteps.funnel)) return await Funnel();
+            if (StepIs(AdminSteps.analytics)) return await Analytics();
 
             var s = await stats.GetAsync(Ct);
             var today = await stats.GetFunnelAsync(0, Ct);
@@ -59,12 +65,12 @@ namespace CoreBotEngine.Rooms
             sb.Append("\n   всего: ").Append(MoneyFormat.Format(s.PaymentsTotalSum, "RUB"));
             sb.Append("\n   не оплачены за 24ч: ").Append(s.PaymentsPending24h);
 
-            sb.Append("\n\n💬 Сообщений сегодня: ").Append(s.MessagesInToday);
             sb.Append("\n\n🕐 ").Append(BotTime.LocalNow.ToString("dd.MM.yyyy HH:mm"));
 
             SetText(sb.ToString());
 
             if (AddButton("📊 Воронка", "funnel").Is) return await SetStep(AdminSteps.funnel);
+            if (AddButton("📈 Аналитика", "analytics").Is) return await SetStep(AdminSteps.analytics);
             AddLine();
             if (AddButton("💰 Последние оплаты", "payments").Is) return await SetStep(AdminSteps.payments);
             if (AddButton("👥 Новые юзеры", "users").Is) return await SetStep(AdminSteps.users);
@@ -123,6 +129,33 @@ namespace CoreBotEngine.Rooms
             AddLine();
             if (AddButton("🔄 Обновить", "refresh").Is) return await Refresh();
             if (AddButton("⬅️ Назад", "back").Is) return await SetStep(AdminSteps.main);
+
+            return Response;
+        }
+
+        private async Task<BotResponse> Analytics()
+        {
+            var data = GetData<AdminRoomData>();
+
+            foreach (var days in new[] { 7, 30, 60 })
+            {
+                var label = data.AnalyticsDays == days ? $"• {days} дней" : $"{days} дней";
+                if (AddButton(label, "period:" + days).Is)
+                {
+                    data.AnalyticsDays = days;
+                    SetData(data);
+                    return await Refresh();
+                }
+            }
+
+            AddLine();
+            if (AddButton("🔄 Обновить", "refresh").Is) return await Refresh();
+            if (AddButton("⬅️ Назад", "back").Is) return await SetStep(AdminSteps.main);
+
+            // не влезло в одно сообщение — начало отдельными, последняя часть с кнопками
+            var parts = await analytics.BuildAsync(data.AnalyticsDays, Ct);
+            foreach (var part in parts.SkipLast(1)) await SendNowAsync(part);
+            SetText(parts[^1]);
 
             return Response;
         }
