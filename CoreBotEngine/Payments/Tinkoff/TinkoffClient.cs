@@ -129,6 +129,11 @@ namespace CoreBotEngine.Payments.Tinkoff
                 {
                     Log.Information("[Tinkoff] {Method} ok {Ms} ms: payment {PaymentId} {Status}",
                         method, sw.ElapsedMilliseconds, result.PaymentId, result.Status);
+
+                    if (result.Status == "NEW")
+                    {
+                        Log.Information("[Tinkoff] TerminalKey: {TerminalKey}, mode: {Mode}", settings.Terminal.TerminalKey, settings.Mode);
+                    }
                 }
                 else
                 {

@@ -1,4 +1,4 @@
-using CoreBotEngine.Analytics;
+﻿using CoreBotEngine.Analytics;
 using CoreBotEngine.Engine;
 using CoreBotEngine.Payments.VkDonut;
 using System.Threading.Channels;
@@ -78,21 +78,27 @@ namespace CoreBotEngine.Messengers.Vk
                                     continue;
                                 }
 
+                                BotIncomingMessage? msg = null;
                                 if (item.Exception != null)
                                 {
-                                    Log.Warning("[VK] can't parse update: {Err}", item.Exception.Message);
-                                    continue;
+                                    // VkNet не знает какое-то поле (обычно во вложениях) — разбираем сами нужное
+                                    msg = type == "message_new" && item.RawUpdate != null
+                                        ? VkClient.MapRaw(item.RawUpdate.ToString(), groupId)
+                                        : null;
+                                    Log.Warning("[VK] can't parse update, fallback {Fallback}: {Err}",
+                                        msg != null ? "ok" : "failed", item.Exception.Message);
+                                    if (msg == null) continue;
+                                }
+                                else if (item.Update?.Instance is MessageNew messageNew)
+                                {
+                                    msg = VkClient.Map(messageNew, groupId);
                                 }
 
-                                if (item.Update?.Instance is MessageNew messageNew)
+                                if (msg != null)
                                 {
-                                    var msg = VkClient.Map(messageNew, groupId);
-                                    if (msg != null)
-                                    {
-                                        long.TryParse(item.RawUpdate?["object"]?["message"]?["date"]?.ToString(), out var sentUnix);
-                                        var receivedAt = DateTimeOffset.UtcNow;
-                                        queue.Writer.TryWrite(t => HandleMessageAsync(msg, sentUnix, receivedAt, t));
-                                    }
+                                    long.TryParse(item.RawUpdate?["object"]?["message"]?["date"]?.ToString(), out var sentUnix);
+                                    var receivedAt = DateTimeOffset.UtcNow;
+                                    queue.Writer.TryWrite(t => HandleMessageAsync(msg, sentUnix, receivedAt, t));
                                 }
                             }
                         },

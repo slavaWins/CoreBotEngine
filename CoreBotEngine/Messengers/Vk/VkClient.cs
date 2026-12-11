@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -597,6 +597,45 @@ namespace CoreBotEngine.Messengers.Vk
                 IsGroupChat = isGroupChat,
                 IsBotAddedToGroup = botAdded,
             };
+        }
+
+        /// <summary>
+        /// Запасной разбор message_new из сырого json — когда VkNet не смог распарсить апдейт
+        /// (например, неизвестный ему размер фото "base" во вложении репоста). Берём только нужные поля.
+        /// </summary>
+        public static BotIncomingMessage? MapRaw(string json, ulong groupId)
+        {
+            try
+            {
+                if (JsonNode.Parse(json)?["object"]?["message"] is not JsonObject m) return null;
+                if (!long.TryParse(m["from_id"]?.ToString(), out var fromId) || fromId <= 0) return null;
+
+                var peerId = long.TryParse(m["peer_id"]?.ToString(), out var p) ? p : fromId;
+                var isGroupChat = peerId >= ChatPeerIdStart;
+                var payload = m["payload"]?.ToString();
+
+                var action = m["action"];
+                var botAdded = isGroupChat
+                    && action?["type"]?.ToString() == "chat_invite_user"
+                    && long.TryParse(action?["member_id"]?.ToString(), out var memberId)
+                    && memberId == -(long)groupId;
+
+                return new BotIncomingMessage
+                {
+                    Messenger = EMessenger.Vk,
+                    ChatId = peerId.ToString(),
+                    UserId = fromId.ToString(),
+                    Text = MentionRegex.Replace(m["text"]?.ToString() ?? "", "").Trim(),
+                    Command = ParsePayload(payload),
+                    IsInlineButton = IsInlinePayload(payload),
+                    IsGroupChat = isGroupChat,
+                    IsBotAddedToGroup = botAdded,
+                };
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         /// <summary>
